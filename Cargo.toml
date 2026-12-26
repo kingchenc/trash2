@@ -1,6 +1,6 @@
 [package]
 name = "trash2"
-version = "5.7.0"
+version = "5.8.0"
 authors = ["Artur Kovacs <kovacs.artur.barnabas@gmail.com>", "kingchenc"]
 license = "MIT"
 readme = "README.md"
@@ -105,3 +105,8 @@ pre-build = [
     "rm base.tar.xz",
     "rm -rf /tmp/netbsd",
 ]
+
+# The program is a package of its own, with a version like that of the library.
+[workspace]
+members = ["cli"]
+exclude = ["compat"]

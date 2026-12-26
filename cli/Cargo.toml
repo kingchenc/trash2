@@ -1,0 +1,30 @@
+[package]
+name = "trash2-cli"
+version = "5.8.0"
+authors = ["kingchenc"]
+license = "MIT"
+readme = "README.md"
+description = "The command trash2: puts files and folders into the recycle bin instead of deleting them. On Windows and Linux it also lists, restores and purges what is in it"
+keywords = ["trash", "recycle-bin", "rm", "cli", "undelete"]
+categories = ["command-line-utilities", "filesystem"]
+homepage = "https://github.com/kingchenc/trash2/tree/main/cli#readme"
+repository = "https://github.com/kingchenc/trash2"
+edition = "2021"
+rust-version = "1.87.0"
+include = ["/src", "/LICENSE.txt", "/README.md"]
+
+# macOS has a program called trash of its own.
+[[bin]]
+name = "trash2"
+path = "src/main.rs"
+# The library has the same name, and one of the two would overwrite the other's documentation.
+doc = false
+
+[dependencies]
+lexopt = "0.3.2"
+trash2 = { version = "=5.8.0", path = ".." }
+
+[dev-dependencies]
+serde_json = "1"
+serial_test = { version = "2.0.0", default-features = false }
+tempfile = "3.8.0"

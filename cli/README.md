@@ -1,0 +1,34 @@
+# trash2 on the command line
+
+`trash2` puts files and folders into the recycle bin instead of deleting them, on Windows, Linux, BSD and macOS.
+
+```bash
+cargo install trash2-cli
+```
+
+## Using it
+
+```bash
+trash2 draft.txt old-photos
+```
+
+| | |
+|---|---|
+| `trash2 <path>...` | put them into the bin |
+| `trash2 --list [<word>...]` | what is in the bin, the newest first |
+| `trash2 --restore <path>...` | bring back what was last put there from that path |
+| `trash2 --purge <path>...` | delete that for good; asks before each, unless you add `--yes` |
+
+- **Coming from `rm`?** `-r` and `-f` are taken. A folder goes whole without `-r`. With `-f`, what is not there is no error, and that is all it does: nothing is deleted for good instead. Any other option of `rm` is refused, and then nothing is done.
+- **What fails is named**, the rest goes on. The exit code is 0 if all went well, 1 if something did not, and 2 if the command was not understood.
+- **For scripts** there is `--json`. What is in the bin comes with `path` and `deleted`, the seconds since 1970. Everything else comes with `path`, `done` and, where it failed, `error`. A path that is no text has its bytes in `raw`.
+- **Names are safe to look at**: control characters in them are written out and never reach your terminal.
+- Nothing here empties the whole bin with one command.
+
+## On macOS
+
+`--list`, `--restore` and `--purge` are not there: Apple has no function that tells a program what is in the bin. Finder shows it and has *Put Back*. Files go there without the help of Finder, so there is no question for a permission, and it works over SSH.
+
+## The library
+
+The program is made with [trash2](https://crates.io/crates/trash2), for programs of your own in Rust. MIT, see [LICENSE.txt](https://github.com/kingchenc/trash2/blob/main/LICENSE.txt).
