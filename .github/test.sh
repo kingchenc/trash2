@@ -12,7 +12,8 @@ cd "$(dirname "$0")/.."
 what_lies_there() {
   echo "in the trash:"
   case $(uname) in
-    Darwin) find ~/.Trash -mindepth 1 -maxdepth 1 ;;
+    # Finder keeps the look of its window in .DS_Store: that is no item, and no test's.
+    Darwin) find ~/.Trash -mindepth 1 -maxdepth 1 ! -name .DS_Store ;;
     Linux)
       # The home trash and that of every mount.
       { echo "${XDG_DATA_HOME:-$HOME/.local/share}/Trash"
