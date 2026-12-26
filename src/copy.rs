@@ -1,8 +1,9 @@
 //! Moves from one filesystem to another, where no rename goes: by copy.
 //!
 //! The copy is made under a name of its own beside its place, is written to the disk, and only
-//! then gets its place, at once. After that the source is removed. So at any moment one of the two
-//! is whole, and nobody takes a half-made copy for the item.
+//! then gets its place, at once and only if that is free. After that the source is removed. So at
+//! any moment one of the two is whole, nobody takes a half-made copy for the item, and nothing
+//! that came to the place meanwhile is replaced.
 
 use std::{
     fs::{self, DirBuilder, File, OpenOptions, Permissions},
@@ -20,12 +21,14 @@ use super::{get_mount_points, FsError};
 pub enum CopyError {
     /// The source is as it was, and nothing is left of the copy.
     NotMoved(FsError),
+    /// The same, because something has taken the place.
+    PlaceTaken,
     /// The copy has its place and is whole. A part of the source could not be removed.
     SourceLeft(FsError),
 }
 
-/// Moves `source` to `target`, where an empty file or, for a folder, an empty folder keeps the
-/// place. It is not removed when this fails.
+/// Moves `source` to `target`, where nothing may be. Nothing keeps the place during the copy: what
+/// another program wrote into an empty file there would be lost.
 pub fn move_by_copy(source: &Path, target: &Path) -> Result<(), CopyError> {
     let not_moved = |path: &Path, error| CopyError::NotMoved((path.to_owned(), error));
     // What is mounted below a folder is not that folder's. It would be copied along, and then
@@ -50,7 +53,14 @@ pub fn move_by_copy(source: &Path, target: &Path) -> Result<(), CopyError> {
         // A folder can only be moved by who may write to it. Its own rights come after that.
         fs::set_permissions(&copy, Permissions::from_mode(0o700)).map_err(|error| not_moved(target, error))?;
     }
-    fs::rename(&copy, target).map_err(|error| not_moved(target, error))?;
+    #[cfg(test)]
+    if let Some(action) = BEFORE_ITS_PLACE.take() {
+        action();
+    }
+    rename_to_free_place(&copy, target, metadata.is_dir()).map_err(|error| match error.kind() {
+        ErrorKind::AlreadyExists => CopyError::PlaceTaken,
+        _ => not_moved(target, error),
+    })?;
     drop(stage);
     let rights = if metadata.is_dir() {
         File::open(target).and_then(|folder| take_over_rights(&folder, &metadata))
@@ -62,19 +72,84 @@ pub fn move_by_copy(source: &Path, target: &Path) -> Result<(), CopyError> {
         return Err(not_moved(target, error));
     }
 
+    // Should another program have removed the source by now, the copy is all there is.
+    let gone = |error: &io::Error| error.kind() == ErrorKind::NotFound && source.symlink_metadata().is_err();
     if metadata.is_dir() {
-        fs::remove_dir_all(source).map_err(|error| {
+        fs::remove_dir_all(source).or_else(|error| if gone(&error) { Ok(()) } else { Err(error) }).map_err(|error| {
             let message = format!("could not be removed whole ({error}); all of it is in {target:?}");
             // Not of its own kind: a refused permission here must not pass for a trash that cannot be used.
             CopyError::SourceLeft((source.to_owned(), io::Error::other(message)))
         })
     } else {
-        fs::remove_file(source).map_err(|error| {
+        fs::remove_file(source).or_else(|error| if gone(&error) { Ok(()) } else { Err(error) }).map_err(|error| {
             // It is still whole, other than a folder of which a part may be gone.
             discard(target);
             not_moved(source, error)
         })
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Done once, when a copy is whole and has not got its place yet.
+    pub static BEFORE_ITS_PLACE: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+}
+
+/// Renames within a filesystem. If something is at `to`, the error is `AlreadyExists`.
+fn rename_to_free_place(from: &Path, to: &Path, is_folder: bool) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    match rename_no_replace(from, to) {
+        // Not every filesystem knows how, NFS for one.
+        Err(error) if matches!(error.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)) => {}
+        result => return result,
+    }
+    rename_to_free_place_by_two_steps(from, to, is_folder)
+}
+
+#[cfg(target_os = "linux")]
+fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+
+    let (from, to) = (CString::new(from.as_os_str().as_bytes())?, CString::new(to.as_os_str().as_bytes())?);
+    // As a system call: older C libraries have no function for it.
+    // SAFETY: Both paths end with a zero byte.
+    let result = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+fn rename_to_free_place_by_two_steps(from: &Path, to: &Path, is_folder: bool) -> io::Result<()> {
+    if is_folder {
+        fs::create_dir(to)?;
+        // It replaces the empty folder, and none with something in it.
+        return fs::rename(from, to).map_err(|error| match fs::remove_dir(to) {
+            Err(kept) if kept.kind() == ErrorKind::DirectoryNotEmpty => ErrorKind::AlreadyExists.into(),
+            _ => error,
+        });
+    }
+    match fs::hard_link(from, to) {
+        // The other name goes with its folder.
+        Ok(()) => return Ok(()),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => return Err(error),
+        // Not every filesystem has more than one name for a file.
+        Err(_) => {}
+    }
+    drop(OpenOptions::new().create_new(true).write(true).open(to)?);
+    fs::rename(from, to).inspect_err(|_| {
+        let _ = fs::remove_file(to);
+    })
 }
 
 /// A folder of our own beside others, for the copy while it is made. It goes with all that is in it.
@@ -205,5 +280,43 @@ fn discard(path: &Path) {
     }
     if let Err(error) = remove(path) {
         warn!("Cannot remove the copy {path:?}: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type Rename = fn(&Path, &Path, bool) -> io::Result<()>;
+
+    /// Both ways: the second is for filesystems and systems that do not know the first.
+    #[test]
+    fn a_rename_to_a_free_place_replaces_nothing() {
+        for rename in [rename_to_free_place as Rename, rename_to_free_place_by_two_steps] {
+            let dir = tempfile::tempdir_in(".").unwrap();
+            let path = |name: &str| dir.path().join(name);
+            fs::write(path("file"), "content").unwrap();
+            fs::create_dir(path("folder")).unwrap();
+            fs::write(path("folder/inside"), "content").unwrap();
+            std::os::unix::fs::symlink("nowhere", path("link")).unwrap();
+
+            fs::write(path("their file"), "").unwrap();
+            fs::create_dir(path("their folder")).unwrap();
+            std::os::unix::fs::symlink("elsewhere", path("their link")).unwrap();
+            for (ours, is_folder) in [("file", false), ("folder", true), ("link", false)] {
+                for theirs in ["their file", "their folder", "their link"] {
+                    let inode = path(theirs).symlink_metadata().unwrap().ino();
+                    let error = rename(&path(ours), &path(theirs), is_folder).unwrap_err();
+                    assert_eq!(error.kind(), ErrorKind::AlreadyExists, "{ours} to {theirs}: {error}");
+                    assert_eq!(path(theirs).symlink_metadata().unwrap().ino(), inode, "{ours} replaced {theirs}");
+                    assert!(path(ours).symlink_metadata().is_ok());
+                }
+                let free = path(&format!("new {ours}"));
+                rename(&path(ours), &free, is_folder).unwrap();
+            }
+            assert_eq!(fs::read_to_string(path("new file")).unwrap(), "content");
+            assert_eq!(fs::read_to_string(path("new folder/inside")).unwrap(), "content");
+            assert_eq!(fs::read_link(path("new link")).unwrap(), Path::new("nowhere"));
+        }
     }
 }

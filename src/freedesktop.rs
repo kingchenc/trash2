@@ -477,21 +477,26 @@ pub fn restore_all<T: Borrow<TrashItem>>(items: Vec<T>, own: fn(T) -> TrashItem)
                 }
             }
         }
-        if collision {
-            let remaining: Vec<_> = std::iter::once(owned_or_not).chain(iter).map(own).collect();
-            return Err(Error::RestoreCollision { path: original_path, remaining_items: remaining });
-        }
-        let restored = match rename_across_mounts(&file, &original_path) {
-            Err(e) if e.kind() == ErrorKind::CrossesDevices => move_by_copy(&file, &original_path),
-            renamed => renamed.map_err(|e| CopyError::NotMoved((file.clone(), e))),
+        let restored = if collision {
+            Err(CopyError::PlaceTaken)
+        } else {
+            rename_across_mounts(&file, &original_path).or_else(|e| {
+                // What was made above to keep the place must not pass for the restored item.
+                remove_placeholder(&original_path);
+                if e.kind() == ErrorKind::CrossesDevices {
+                    move_by_copy(&file, &original_path)
+                } else {
+                    Err(CopyError::NotMoved((file.clone(), e)))
+                }
+            })
         };
         match restored {
             Ok(()) => {}
-            Err(CopyError::NotMoved((path, e))) => {
-                // What was made above to keep the place must not pass for the restored item.
-                remove_placeholder(&original_path);
-                return Err(fs_error(path, e));
+            Err(CopyError::PlaceTaken) => {
+                let remaining: Vec<_> = std::iter::once(owned_or_not).chain(iter).map(own).collect();
+                return Err(Error::RestoreCollision { path: original_path, remaining_items: remaining });
             }
+            Err(CopyError::NotMoved((path, e))) => return Err(fs_error(path, e)),
             // The item is back. What is left of it in the trash stays listed, to be purged.
             Err(CopyError::SourceLeft((path, e))) => return Err(fs_error(path, e)),
         }
@@ -762,6 +767,7 @@ fn move_item_no_replace(src: &Path, dst: &Path) -> Result<(), MoveError> {
     create_placeholder(src, dst)?;
     // Try to rename first (fastest option for same filesystem)
     let Err(e) = std::fs::rename(src, dst) else { return Ok(()) };
+    remove_placeholder(dst);
     let result = if e.kind() == ErrorKind::CrossesDevices {
         debug!("Cross-device move detected, falling back to copy+delete for {:?}", src);
         move_by_copy(src, dst)
@@ -769,10 +775,8 @@ fn move_item_no_replace(src: &Path, dst: &Path) -> Result<(), MoveError> {
         Err(CopyError::NotMoved((src.to_owned(), e)))
     };
     result.map_err(|error| match error {
-        CopyError::NotMoved(error) => {
-            remove_placeholder(dst);
-            MoveError::Failed(error)
-        }
+        CopyError::NotMoved(error) => MoveError::Failed(error),
+        CopyError::PlaceTaken => MoveError::NameTaken,
         CopyError::SourceLeft(error) => MoveError::SourceLeft(error),
     })
 }
@@ -1572,6 +1576,97 @@ mod tests {
         assert!(names_in(home.path()).is_empty());
         assert_eq!(names_in(&payload), ["a", "b-pipe"]);
         assert_eq!(names_in(&trash.path().join("info")), ["folder.trashinfo"]);
+    }
+
+    /// The copy of something large takes minutes, and what comes to the place meanwhile stays.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_takes_the_place_during_the_copy_is_not_replaced() {
+        let folder = |path: &Path| std::fs::create_dir(path).unwrap();
+        // It has to be a new file: with an empty one there, the other program would write into that.
+        let file = |path: &Path| std::io::Write::write_all(&mut File::create_new(path).unwrap(), b"content").unwrap();
+        for make in [folder as fn(&Path), file] {
+            for theirs in [folder as fn(&Path), file] {
+                let Some((trash, home)) = two_filesystems() else { return };
+                let original = home.path().canonicalize().unwrap().join("item");
+                let payload = trash.path().join("files/item");
+                std::fs::create_dir(payload.parent().unwrap()).unwrap();
+                make(&payload);
+                let items = [
+                    item_in(trash.path(), "item", &original),
+                    item_in(trash.path(), "next", &original.with_file_name("next")),
+                ];
+
+                let (taken, given) = (original.clone(), items.clone());
+                let result = in_time(move || {
+                    super::copy::BEFORE_ITS_PLACE.set(Some(Box::new(move || theirs(&taken))));
+                    restore_all(given)
+                });
+
+                match result {
+                    Err(crate::Error::RestoreCollision { path, remaining_items }) => {
+                        assert_eq!(path, original);
+                        assert_eq!(remaining_items, items);
+                    }
+                    other => panic!("expected a collision, got {other:?}"),
+                }
+                assert_eq!(names_in(home.path()), ["item"]);
+                if original.is_dir() {
+                    assert!(names_in(&original).is_empty());
+                } else {
+                    assert_eq!(std::fs::read(&original).unwrap(), b"content");
+                }
+                assert!(payload.exists());
+                assert_eq!(names_in(&trash.path().join("files")), ["item"]);
+                assert_eq!(names_in(&trash.path().join("info")), ["item.trashinfo", "next.trashinfo"]);
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_takes_the_place_in_the_trash_during_the_copy_is_not_replaced() {
+        let Some((source, trash)) = two_filesystems() else { return };
+        let file = source.path().join("file");
+        std::fs::write(&file, b"ours").unwrap();
+        let taken = trash.path().join("files/file");
+        let (from, to) = (file.clone(), trash.path().to_owned());
+        in_time(move || {
+            super::copy::BEFORE_ITS_PLACE.set(Some(Box::new(move || std::fs::write(taken, b"theirs").unwrap())));
+            super::move_to_trash(from, to, None).map(|_receipt| ())
+        })
+        .unwrap();
+
+        assert!(!file.exists());
+        assert_eq!(std::fs::read(trash.path().join("files/file")).unwrap(), b"theirs");
+        assert_eq!(std::fs::read(trash.path().join("files/file.2")).unwrap(), b"ours");
+        assert_eq!(names_in(&trash.path().join("files")), ["file", "file.2"]);
+        assert_eq!(names_in(&trash.path().join("info")), ["file.2.trashinfo"]);
+    }
+
+    /// Another program empties the trash while an item is copied out of it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_copy_stays_if_its_source_is_removed_meanwhile() {
+        let Some((trash, home)) = two_filesystems() else { return };
+        let home = home.path().canonicalize().unwrap();
+        for name in ["file", "folder"] {
+            let (from, to) = (trash.path().join(name), home.join(name));
+            if name == "folder" {
+                std::fs::create_dir(&from).unwrap();
+            } else {
+                std::fs::write(&from, b"content").unwrap();
+            }
+            let gone = from.clone();
+            in_time(move || {
+                let empty = move || if gone.is_dir() { std::fs::remove_dir(gone) } else { std::fs::remove_file(gone) };
+                super::copy::BEFORE_ITS_PLACE.set(Some(Box::new(move || empty().unwrap())));
+                super::copy::move_by_copy(&from, &to)
+            })
+            .unwrap();
+        }
+        assert_eq!(names_in(&home), ["file", "folder"]);
+        assert_eq!(std::fs::read(home.join("file")).unwrap(), b"content");
     }
 
     #[test]
