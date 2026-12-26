@@ -384,6 +384,41 @@ fn deletion_filetime_is_what_windows_says() {
 
 /// The default quota and percentage-based policies are bounded by the volume
 /// size. Also account for an explicit per-volume MaxCapacity (in MiB).
+/// The bin notes of each item where it was. That goes with the item, and not before.
+#[cfg(windows)]
+#[test]
+#[serial]
+fn purge_takes_the_record_of_the_bin_along() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use trash2::os_limited::purge_all;
+
+    init_logging();
+    let place = Place::new();
+    let read_only = place.file("read-only");
+    let mut permissions = read_only.metadata().unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&read_only, permissions).unwrap();
+    let folder = place.folder("folder");
+    File::create_new(folder.join("inside")).unwrap();
+    let paths = [place.file("file.txt"), read_only, folder, place.file("in use")];
+    let items = paths.map(|path| trash2::delete_with_info(path).unwrap().unwrap());
+    let records = items.each_ref().map(|item| {
+        let payload = Path::new(&item.id);
+        payload.with_file_name(payload.file_name().unwrap().to_str().unwrap().replacen("$R", "$I", 1))
+    });
+    let are_there = || records.each_ref().map(|record| record.exists());
+    assert_eq!(are_there(), [true; 4]);
+
+    let in_use = File::options().read(true).share_mode(0).open(&items[3].id).unwrap();
+    purge_all(&items).unwrap_err();
+    drop(in_use);
+    assert_eq!(are_there(), [false, false, false, true]);
+    assert_eq!(place.trashed(), items[3..]);
+
+    purge_all(&items[3..]).unwrap();
+    assert_eq!(are_there(), [false; 4]);
+}
+
 #[cfg(windows)]
 fn recycle_bin_quota_upper_bound(path: &Path) -> Option<u64> {
     let output = std::process::Command::new("powershell.exe")

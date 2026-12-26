@@ -716,6 +716,11 @@ pub mod os_limited {
     /// If two or more of the provided items have identical `original_path`s then a
     /// [`RestoreTwins`] kind of error is returned.
     ///
+    /// # Windows
+    ///
+    /// What the Recycle Bin noted of the item, a file of about 150 bytes, stays there until the
+    /// bin is emptied, just as after a restore by Explorer. It is not listed.
+    ///
     /// # Example
     ///
     /// Basic usage:

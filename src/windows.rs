@@ -3,6 +3,7 @@ use std::{
     borrow::Borrow,
     cell::OnceCell,
     ffi::{c_void, OsStr, OsString},
+    io::ErrorKind,
     os::windows::{ffi::OsStrExt, prelude::*},
     path::{Component, Path, PathBuf, Prefix},
     time::SystemTime,
@@ -390,20 +391,51 @@ where
     <I as IntoIterator>::Item: Borrow<TrashItem>,
 {
     ensure_com_initialized()?;
-    unsafe {
+    let mut payloads = Vec::new();
+    let result = unsafe {
         let pfo: IFileOperation = CoCreateInstance(&FileOperation as *const _, None, CLSCTX_ALL)?;
         pfo.SetOperationFlags(FOF_NO_UI)?;
-        let mut at_least_one = false;
         for item in items {
-            at_least_one = true;
-            let trash_item = shell_item(&item.borrow().id)?;
-            pfo.DeleteItem(&trash_item, None)?;
+            let id = &item.borrow().id;
+            pfo.DeleteItem(&shell_item(id)?, None)?;
+            payloads.push(PathBuf::from(id));
         }
-        if at_least_one {
-            perform_operations(&pfo, "purge")?;
+        if payloads.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        perform_operations(&pfo, "purge")
+    };
+    // Those that are gone, also if others could not be purged.
+    payloads.iter().for_each(|payload| remove_record_of_purged(payload));
+    result
+}
+
+/// Removes what the Recycle Bin noted of an item, once the item is gone. Explorer does so when it
+/// deletes one there. No function of the Shell does.
+fn remove_record_of_purged(payload: &Path) {
+    let Some(record) = record_of(payload) else { return };
+    let gone = payload.symlink_metadata().is_err_and(|error| error.kind() == ErrorKind::NotFound);
+    if !gone {
+        return;
     }
+    match std::fs::remove_file(&record) {
+        Err(error) if error.kind() != ErrorKind::NotFound => warn!("Cannot remove the record {record:?}: {error}"),
+        _ => {}
+    }
+}
+
+/// The bin of a user is the folder `$Recycle.Bin\<SID>` of a drive. What was `a.txt` lies there as
+/// `$R` and six more characters and `.txt`, and its record beside it has the same name with `$I`.
+fn record_of(payload: &Path) -> Option<PathBuf> {
+    let name: Vec<u16> = payload.file_name()?.encode_wide().collect();
+    let rest = name.strip_prefix(&['$' as u16, 'R' as u16])?;
+    let bin = payload.parent()?.parent()?.file_name()?;
+    if !bin.eq_ignore_ascii_case("$Recycle.Bin") {
+        return None;
+    }
+    let mut record = OsString::from("$I");
+    record.push(OsString::from_wide(rest));
+    Some(payload.with_file_name(record))
 }
 
 pub fn restore_all<T: Borrow<TrashItem>>(items: Vec<T>, own: fn(T) -> TrashItem) -> Result<(), Error> {
@@ -598,7 +630,7 @@ unsafe fn get_date_deleted(item: &IShellItem2) -> Result<u64, Error> {
 
 pub fn deletion_filetime(item: &TrashItem) -> Result<u64, Error> {
     ensure_com_initialized()?;
-    // The record of the bin outlives an item that was purged or restored. The item itself does not.
+    // The record of the bin outlives an item that was restored. The item itself does not.
     shell_item(&item.id)?;
     let item = item_in_bin(&recycle_bin()?, &item.id)?;
     unsafe { get_date_deleted(&item) }
@@ -649,7 +681,9 @@ fn ensure_com_initialized() -> Result<(), Error> {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_operations_aborted, copy_engine_reason, ensure_com_initialized, to_shell_parsing_name, Error};
+    use super::{
+        check_operations_aborted, copy_engine_reason, ensure_com_initialized, record_of, to_shell_parsing_name, Error,
+    };
     use std::path::Path;
     use windows::{
         core::{BOOL, HRESULT},
@@ -711,6 +745,25 @@ mod tests {
         })
         .join()
         .unwrap();
+    }
+
+    #[test]
+    fn only_an_item_of_the_bin_has_a_record() {
+        let record = |path: &str| record_of(Path::new(path)).map(|path| path.into_os_string().into_string().unwrap());
+        let of = |path: &str, expected: &str| assert_eq!(record(path).as_deref(), Some(expected));
+        of(r"D:\$RECYCLE.BIN\S-1-5-21-1\$RABCDEF.txt", r"D:\$RECYCLE.BIN\S-1-5-21-1\$IABCDEF.txt");
+        of(r"C:\$Recycle.Bin\S-1-5-21-1\$RRRRRRR", r"C:\$Recycle.Bin\S-1-5-21-1\$IRRRRRR");
+        for path in [
+            r"D:\folder\S-1-5-21-1\$RABCDEF.txt",
+            r"D:\$RECYCLE.BIN\S-1-5-21-1\$RABCDEF\$RABCDEF",
+            r"D:\$RECYCLE.BIN\S-1-5-21-1\$IABCDEF.txt",
+            r"D:\$RECYCLE.BIN\S-1-5-21-1\other.txt",
+            r"D:\$RABCDEF.txt",
+            r"D:\",
+            "",
+        ] {
+            assert_eq!(record(path), None, "{path}");
+        }
     }
 
     fn convert(path: &str) -> String {
