@@ -7,8 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## 5.5.0
 
-The first release of `trash2`, the maintained successor of `trash`. It goes on from `trash` 5.4.2: every public
-name and signature is the same. In a program that uses `trash`, one line in `Cargo.toml` changes and nothing else:
+The first release of `trash2`, the maintained successor of `trash`. It goes on from `trash` 5.4.2: every public name and signature is the same. In a program that uses `trash`, one line in `Cargo.toml` changes and nothing else:
 
 ```toml
 trash = { package = "trash2", version = "5.5" }
@@ -20,13 +19,9 @@ trash = { package = "trash2", version = "5.5" }
 
 ### Fixed
 
-- Linux: a file in a bind-mounted folder goes into the home trash when that is on the same filesystem, and not into a
-  `.Trash-$UID` beside it. It is found there, and restored from there. It is moved by a rename through a mount that
-  shows both places; where there is none, the trash of the mount is used as before
-  ([trash-rs#146](https://github.com/Byron/trash-rs/issues/146)).
+- Linux: a file in a bind-mounted folder goes into the home trash when that is on the same filesystem, and not into a `.Trash-$UID` beside it. It is found there, and restored from there. It is moved by a rename through a mount that shows both places; where there is none, the trash of the mount is used as before ([trash-rs#146](https://github.com/Byron/trash-rs/issues/146)).
 - Linux: a restore or a deletion that fails takes away the empty file or folder it had made to keep the place.
-- `cargo test` leaves nothing behind, neither in the trash nor in the folder of the crate, also when a test fails
-  ([trash-rs#66](https://github.com/Byron/trash-rs/issues/66)).
+- `cargo test` leaves nothing behind, neither in the trash nor in the folder of the crate, also when a test fails ([trash-rs#66](https://github.com/Byron/trash-rs/issues/66)).
 
 # Changelog of `trash`, up to 5.4.2
 

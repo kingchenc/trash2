@@ -262,9 +262,9 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Pack and build
-        run: |
-          cargo package --list
-          cargo package
+        run: bash .github/crates.sh check
+      - name: The script knows what crates.io says
+        run: bash .github/crates.test.sh
 
   # The one check a rule on main has to ask for: every job above ran and is green.
   all:
