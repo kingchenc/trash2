@@ -20,6 +20,7 @@ Every public name and signature of 5.5.0 is as it was.
 
 - Windows: `restore_all` never replaces a file. Two items whose names differ only in case, `Report.txt` and `REPORT.TXT`, were both "restored" to one place, and the content of the first was lost for good; so was a file that another program made there in the meantime. Now the second stays in the recycle bin and comes back in `RestoreCollision`, also where one of the two is a folder.
 - Windows: a restore makes the folder again if it is gone, as on Linux.
+- Windows: an item whose folder leads to another drive by now, through a junction, comes back there whole or not at all. A part of a folder that could not be moved left one half there and one in the recycle bin, and junctions and links in it became empty folders.
 - Linux, BSD: an item that came into the home trash from another filesystem can be restored. It is copied, and leaves the trash only when the copy is whole and on the disk.
 - Linux, BSD: a move to another filesystem is made whole or not at all. A copy that could not be finished, or whose source could not be removed, stayed in the trash and was not listed. If a folder can only be removed in part, its copy in the trash is listed, and the error says so.
 - Linux, BSD: a symbolic link goes to another filesystem as a link. It was refused.

@@ -18,6 +18,9 @@ use windows::{
     Win32::System::Com::StructuredStorage::PropVariantToBSTR,
 };
 
+#[path = "copy_windows.rs"]
+mod copy;
+
 const SCID_ORIGINAL_LOCATION: PROPERTYKEY = PROPERTYKEY { fmtid: PSGUID_DISPLACED, pid: PID_DISPLACED_FROM };
 const SCID_DATE_DELETED: PROPERTYKEY = PROPERTYKEY { fmtid: PSGUID_DISPLACED, pid: PID_DISPLACED_DATE };
 
@@ -416,15 +419,19 @@ pub fn restore_all<T: Borrow<TrashItem>>(items: Vec<T>, own: fn(T) -> TrashItem)
     let shell_items = items.iter().map(|item| shell_item(&item.borrow().id)).collect::<Result<Vec<_>, _>>()?;
     let mut rest = items.into_iter().zip(shell_items);
     while let Some((item, shell_item)) = rest.next() {
-        if let Err(error) = restore(item.borrow(), &shell_item) {
-            let path = item.borrow().original_path();
+        match restore(item.borrow(), &shell_item) {
+            Ok(()) => {}
             // The place was free a moment ago. Another program can have taken it, or an item before
             // this one whose name differs only in case.
-            if is_collision(error.code()) {
+            Err(RestoreError::PlaceTaken) => {
+                let path = item.borrow().original_path();
                 let remaining_items = std::iter::once(item).chain(rest.map(|(item, _)| item)).map(own).collect();
                 return Err(Error::RestoreCollision { path, remaining_items });
             }
-            return Err(Error::Os { code: error.code().0, description: describe_item_failure(&path, error.code()) });
+            Err(RestoreError::Failed { code, note }) => {
+                let description = describe_item_failure(&item.borrow().original_path(), code) + note;
+                return Err(Error::Os { code: code.0, description });
+            }
         }
     }
     Ok(())
@@ -435,20 +442,78 @@ fn shell_item(path: impl AsRef<OsStr>) -> windows::core::Result<IShellItem> {
     unsafe { SHCreateItemFromParsingName(PCWSTR(wide_path.as_ptr()), None) }
 }
 
+enum RestoreError {
+    /// Something is where the item was. The item is in the bin.
+    PlaceTaken,
+    Failed {
+        code: HRESULT,
+        /// What the code does not say.
+        note: &'static str,
+    },
+}
+
+impl RestoreError {
+    /// What a move to the place of the item says.
+    fn of_move(error: windows::core::Error) -> Self {
+        if is_collision(error.code()) {
+            Self::PlaceTaken
+        } else {
+            Self::from(error)
+        }
+    }
+}
+
+impl From<windows::core::Error> for RestoreError {
+    fn from(error: windows::core::Error) -> Self {
+        Self::Failed { code: error.code(), note: "" }
+    }
+}
+
 /// Moves an item out of the Recycle Bin to where it was, with `ITransferSource::MoveItem`. It fails
 /// if something is there, and the item stays in the bin.
 ///
 /// Not `IFileOperation::MoveItem`: with `FOF_NO_UI` it replaces what is there without asking, and
 /// that is lost for good.
-fn restore(item: &TrashItem, shell_item: &IShellItem) -> windows::core::Result<()> {
+fn restore(item: &TrashItem, shell_item: &IShellItem) -> Result<(), RestoreError> {
     // As Explorer does. If it fails, the lookup of the folder says why.
     let _ = std::fs::create_dir_all(&item.original_parent);
     let folder = self::shell_item(&item.original_parent)?;
     let name = to_wide_path(&item.name);
     unsafe {
         let source: ITransferSource = shell_item.GetParent()?.BindToHandler(None, &BHID_Transfer)?;
-        source.MoveItem(shell_item, &folder, PCWSTR(name.as_ptr()), TSF_FAIL_EXIST.0 as u32).map(|_restored| ())
+        match source.MoveItem(shell_item, &folder, PCWSTR(name.as_ptr()), TSF_FAIL_EXIST.0 as u32) {
+            Ok(_restored) => Ok(()),
+            // The folder can lead to another drive by now.
+            Err(error) if error.code() == HRESULT::from_win32(ERROR_NOT_SAME_DEVICE.0) => restore_by_copy(item),
+            Err(error) => Err(RestoreError::of_move(error)),
+        }
     }
+}
+
+/// Like `restore`, to another drive. The item leaves the bin once all of it is back.
+fn restore_by_copy(item: &TrashItem) -> Result<(), RestoreError> {
+    let in_bin = Path::new(&item.id);
+    let copy = copy::Copy::new(in_bin, &item.original_parent, &item.name)?;
+    let restored = copy.take_place().map_err(RestoreError::of_move)?;
+    // Not by the Shell, which does not say why something stays.
+    let removed = copy::remove(in_bin);
+    // Should another program have emptied the bin by now, the copy is all there is.
+    let Err(error) = removed.or_else(|error| if in_bin.symlink_metadata().is_ok() { Err(error) } else { Ok(()) })
+    else {
+        let id = to_wide_path(&item.id);
+        unsafe { SHChangeNotify(SHCNE_DELETE, SHCNF_PATHW, Some(id.as_ptr().cast()), None) };
+        return Ok(());
+    };
+    let code = windows::core::Error::from(error).code();
+    // A file is still whole in the bin. Of a folder a part may be gone from there.
+    if restored.symlink_metadata().is_ok_and(|metadata| metadata.is_dir()) {
+        let note = "; all of it is back where it was, and what could not be removed is still in the Recycle Bin";
+        return Err(RestoreError::Failed { code, note });
+    }
+    if let Err(error) = copy::remove(&restored) {
+        warn!("Cannot remove the copy {restored:?}: {error}");
+    }
+    Err(RestoreError::Failed { code, note: "" })
 }
 
 fn is_collision(code: HRESULT) -> bool {
