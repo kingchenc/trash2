@@ -9,7 +9,7 @@ use std::{
 
 use trash2::{Error, TrashContext};
 
-use crate::{text, Outcome};
+use crate::{text, Outcome, Request};
 
 /// Something in the bin: where it was, and when it was put there, in seconds since the Unix epoch.
 pub struct Entry {
@@ -48,12 +48,26 @@ fn is_root(path: &Path) -> bool {
     std::path::absolute(path).is_ok_and(|path| path.parent().is_none())
 }
 
-pub fn trash(paths: Vec<PathBuf>, force: bool) -> Vec<Outcome> {
-    #[allow(unused_mut)]
+#[cfg(windows)]
+fn context(_request: &Request) -> TrashContext {
+    TrashContext::new()
+}
+
+#[cfg(target_os = "macos")]
+fn context(_request: &Request) -> TrashContext {
     let mut context = TrashContext::new();
     // It needs no permission, and works where no Finder runs, over SSH for one.
-    #[cfg(target_os = "macos")]
     trash2::macos::TrashContextExtMacos::set_delete_method(&mut context, trash2::macos::DeleteMethod::NsFileManager);
+    context
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn context(request: &Request) -> TrashContext {
+    TrashContext::new().home_trash_only(request.home_trash)
+}
+
+pub fn trash(paths: Vec<PathBuf>, request: &Request) -> Vec<Outcome> {
+    let context = context(request);
 
     // Looked at before the first is moved, so that the order of the answers is that of the paths.
     let refusals: Vec<_> = paths
@@ -82,7 +96,7 @@ pub fn trash(paths: Vec<PathBuf>, force: bool) -> Vec<Outcome> {
             // Given twice, or gone meanwhile.
             Some(if is_missing(&path) { not_there(&path) } else { describe(error) })
         });
-        if force && error.is_some() && !path.as_os_str().is_empty() && is_missing(&path) {
+        if request.force && error.is_some() && !path.as_os_str().is_empty() && is_missing(&path) {
             continue;
         }
         outcomes.push(Outcome { path, error });

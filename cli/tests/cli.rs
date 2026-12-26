@@ -223,6 +223,7 @@ fn what_is_not_understood_does_nothing() {
         &["--restore", "--yes", &file],
         &["--purge", "-f", &file],
         &["--list", "-r"],
+        &["--restore", "--home-trash", &file],
         &["--force=yes", &file],
         &[],
         &["-r"],
@@ -280,6 +281,22 @@ fn no_control_character_of_a_name_reaches_the_terminal() {
             let answer = place.run(&["--restore", &name]).1;
             assert!(hidden(&answer) && answer.starts_with("restored: "), "{answer:?}");
         }
+    }
+}
+
+#[test]
+#[serial]
+fn the_home_trash_is_a_choice_of_linux() {
+    let place = Place::new();
+    let file = place.file("file", "");
+    let (code, _, complaint) = place.run(&["--home-trash", &file]);
+    if cfg!(any(windows, target_os = "macos")) {
+        assert_eq!(code, 2);
+        assert!(complaint.contains("only for Linux and BSD"), "{complaint}");
+        assert!(place.has(&file));
+    } else {
+        assert_eq!((code, complaint.as_str()), (0, ""));
+        assert_eq!(place.in_the_bin(), [file]);
     }
 }
 

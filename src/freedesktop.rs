@@ -34,26 +34,60 @@ use copy::{move_by_copy, CopyError};
 type FsError = (PathBuf, std::io::Error);
 
 #[derive(Clone, Default, Debug)]
-pub struct PlatformTrashContext;
+pub struct PlatformTrashContext {
+    home_trash_only: bool,
+}
 impl PlatformTrashContext {
     pub const fn new() -> Self {
-        PlatformTrashContext
+        Self { home_trash_only: false }
     }
 }
 impl TrashContext {
+    /// Linux, BSD: whether everything goes into the home trash, from other drives too.
+    ///
+    /// Without it, which is how it begins, what lies on another drive goes into the trash of that
+    /// drive, as the specification has it: a folder `.Trash-$UID` at its top. That is a rename, and
+    /// done at once.
+    ///
+    /// With it, there is one trash for all. But what comes from another drive has to be **copied**:
+    /// it takes as long as a copy does, and room in the home folder until it is purged. The copy is
+    /// made whole and written to the disk before the original is removed. If the home trash cannot
+    /// take it, for want of room or of the right to write there, that is an error, and the file
+    /// stays where it is. It does not go into the trash of its drive then.
+    ///
+    /// The copy has the content, the rights and the times of the original, and links stay links.
+    /// Extended attributes and access control lists are not copied.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use trash2::TrashContext;
+    /// # #[allow(dead_code)] mod place { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/place/mod.rs")); }
+    /// # let place = place::Place::enter();
+    /// # std::fs::write("delete_me", "").unwrap();
+    ///
+    /// let trash = TrashContext::new().home_trash_only(true);
+    /// trash.delete("delete_me").unwrap();
+    /// ```
+    pub const fn home_trash_only(mut self, only: bool) -> Self {
+        self.platform_specific.home_trash_only = only;
+        self
+    }
+
     pub(crate) fn delete_all_canonicalized(&self, full_paths: Vec<PathBuf>) -> Result<(), Error> {
-        let mut trasher = Trasher::new()?;
+        let mut trasher = Trasher::new(self)?;
         full_paths.into_iter().try_for_each(|path| trasher.trash(&path).map(|_item| ()))
     }
 
     pub(crate) fn delete_all_canonicalized_with_info(&self, full_paths: Vec<PathBuf>) -> Result<Vec<Trashed>, Error> {
-        let mut trasher = Trasher::new()?;
+        let mut trasher = Trasher::new(self)?;
         Ok(full_paths.into_iter().map(|path| trasher.trash(&path).map(Some)).collect())
     }
 }
 
 /// Finds the right trash for each file.
 struct Trasher {
+    home_trash_only: bool,
     home_trash: PathBuf,
     /// The same as `list` calls it, which can lead over a link.
     home_trash_as_listed: PathBuf,
@@ -63,9 +97,10 @@ struct Trasher {
 }
 
 impl Trasher {
-    fn new() -> Result<Self, Error> {
+    fn new(context: &TrashContext) -> Result<Self, Error> {
         let home_trash_as_listed = home_trash()?;
         Ok(Self {
+            home_trash_only: context.platform_specific.home_trash_only,
             home_trash: canonicalize_path_or_parents(&home_trash_as_listed)?,
             home_trash_as_listed,
             sorted_mount_points: get_sorted_mount_points()?,
@@ -105,6 +140,10 @@ impl Trasher {
             if let Some(receipt) = move_to_home_trash_of_same_filesystem(path, &self.home_trash, mounts) {
                 return Ok(item(&self.home_trash_as_listed, receipt));
             }
+        }
+        if self.home_trash_only {
+            // By copy. What fails is said, and nothing goes elsewhere instead.
+            return to_home_trash();
         }
         // Try the per-volume trash first ($topdir/.Trash/$uid or
         // $topdir/.Trash-$uid).  When that fails because the

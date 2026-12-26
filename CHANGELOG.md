@@ -11,7 +11,8 @@ Every public name and signature of 5.7.0 is as it was.
 
 ### Added
 
-- The command `trash2`, a package of its own: `cargo install trash2-cli` ([trash-rs#72](https://github.com/Byron/trash-rs/issues/72)). It puts files and folders into the bin. On Windows, Linux and BSD it also lists, restores and purges what is there, with `--json` for scripts. The library does not change by it, and has no new dependency.
+- The command `trash2`, a package of its own: `cargo install trash2-cli` ([trash-rs#72](https://github.com/Byron/trash-rs/issues/72)). It puts files and folders into the bin. On Windows, Linux and BSD it also lists, restores and purges what is there, with `--json` for scripts. The library has no new dependency by it.
+- Linux, BSD: `TrashContext::home_trash_only` puts everything into the home trash, from other drives too, and `trash2 --home-trash` does the same. That is a copy there, made whole before the original goes. It is off unless the caller chooses it: the trash of the drive stays the first choice, as the specification has it.
 
 ## 5.7.0
 

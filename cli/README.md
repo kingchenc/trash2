@@ -21,6 +21,7 @@ trash2 draft.txt old-photos
 
 - **Coming from `rm`?** `-r` and `-f` are taken. A folder goes whole without `-r`. With `-f`, what is not there is no error, and that is all it does: nothing is deleted for good instead. Any other option of `rm` is refused, and then nothing is done.
 - **What fails is named**, the rest goes on. The exit code is 0 if all went well, 1 if something did not, and 2 if the command was not understood.
+- **One bin for all drives**, on Linux and BSD: `--home-trash`. What lies on another drive is copied into the home folder then, which takes its time and room there. Without it, each drive has its own bin.
 - **For scripts** there is `--json`. What is in the bin comes with `path` and `deleted`, the seconds since 1970. Everything else comes with `path`, `done` and, where it failed, `error`. A path that is no text has its bytes in `raw`.
 - **Names are safe to look at**: control characters in them are written out and never reach your terminal.
 - Nothing here empties the whole bin with one command.

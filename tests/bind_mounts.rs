@@ -454,3 +454,102 @@ fn a_user_needs_to_reach_the_common_mount() {
     delete("second");
     assert_eq!(fs::read(disk.home_trash().join("files/second")).unwrap(), CONTENT);
 }
+
+/// A home on ext4, and a folder in it that is a filesystem of its own.
+fn with_another_filesystem() -> Disk {
+    let disk = Disk::new("ext4");
+    disk.sh("mount -t tmpfs tmpfs 'my home/docs'");
+    disk
+}
+
+const HOME_ONLY: trash2::TrashContext = trash2::TrashContext::new().home_trash_only(true);
+
+#[test]
+#[ignore = "mounts filesystems: needs root and a mount namespace"]
+#[serial]
+fn what_is_to_go_into_the_home_trash_goes_there_from_another_filesystem_and_back() {
+    let disk = with_another_filesystem();
+    let (docs, trash) = (&disk.docs, disk.home_trash());
+    let file = disk.file("docs/file");
+    let folder = docs.join("folder");
+    fs::create_dir_all(folder.join("nested")).unwrap();
+    disk.file("docs/folder/nested/file");
+    disk.sh("cd 'my home/docs' && chmod 640 file && chmod 750 folder/nested && ln -s nowhere link && \
+         ln -s nested/file folder/link && touch -d 2001-09-09T01:46:40Z file folder/nested folder");
+    let mut paths = [file.clone(), folder.clone(), docs.join("link")];
+    paths.sort();
+    let modes = || [&file, &folder.join("nested")].map(|path| path.metadata().unwrap().mode() & 0o777);
+    let times = || [&file, &folder.join("nested"), &folder].map(|path| path.metadata().unwrap().mtime());
+    assert_eq!((modes(), times()), ([0o640, 0o750], [1_000_000_000; 3]));
+
+    let mut items: Vec<_> =
+        HOME_ONLY.delete_all_with_info(&paths).unwrap().into_iter().map(|item| item.unwrap().unwrap()).collect();
+    assert!(is_empty(docs), "what was deleted is gone, and no trash was made there");
+    items.sort_by_key(TrashItem::original_path);
+    assert_eq!(items, disk.trashed());
+    assert_eq!(items.iter().map(TrashItem::original_path).collect::<Vec<_>>(), paths);
+    assert!(items.iter().all(|item| Path::new(&item.id).starts_with(&trash)));
+    let size = |index: usize| os_limited::metadata(&items[index]).unwrap().size;
+    assert_eq!((size(0), size(1)), (TrashItemSize::Bytes(CONTENT.len() as u64), TrashItemSize::Entries(2)));
+
+    os_limited::restore_all(items).unwrap();
+    assert_eq!((modes(), times()), ([0o640, 0o750], [1_000_000_000; 3]));
+    assert_eq!(fs::read(&file).unwrap(), CONTENT);
+    assert_eq!(fs::read(folder.join("nested/file")).unwrap(), CONTENT);
+    assert_eq!(fs::read_link(docs.join("link")).unwrap(), Path::new("nowhere"));
+    assert_eq!(fs::read_link(folder.join("link")).unwrap(), Path::new("nested/file"));
+    assert_eq!(fs::read_dir(docs).unwrap().count(), 3, "nothing else is left there");
+    assert_eq!(disk.trashed(), []);
+    assert!(is_empty(&trash.join("files")) && is_empty(&trash.join("info")));
+
+    HOME_ONLY.delete(&file).unwrap();
+    os_limited::purge_all(disk.trashed()).unwrap();
+    assert!(is_empty(&trash.join("files")) && is_empty(&trash.join("info")) && !file.exists());
+}
+
+/// What a rename can bring there is not copied.
+#[test]
+#[ignore = "mounts filesystems: needs root and a mount namespace"]
+#[serial]
+fn what_is_to_go_into_the_home_trash_is_renamed_where_that_can_be() {
+    let disk = Disk::new("ext4");
+    for path in ["file", "docs/file"] {
+        let file = disk.file(path);
+        let inode = inode(&file);
+        HOME_ONLY.delete(&file).unwrap();
+        let in_trash = disk.home_trash().join("files/file");
+        assert_eq!(self::inode(&in_trash), inode, "{path} was copied");
+        os_limited::purge_all(disk.trashed()).unwrap();
+    }
+}
+
+/// It stays where it is, and does not go into the trash of its own filesystem instead.
+#[test]
+#[ignore = "mounts filesystems: needs root and a mount namespace"]
+#[serial]
+fn what_the_home_trash_cannot_take_stays() {
+    for (prepare, expected) in [
+        ("mount -t tmpfs -o size=64k tmpfs 'my home/share'", ErrorKind::StorageFull),
+        ("mount -t tmpfs -o ro tmpfs 'my home/share'", ErrorKind::ReadOnlyFilesystem),
+        ("mount -o remount,ro 'my home/docs'", ErrorKind::ReadOnlyFilesystem),
+    ] {
+        let disk = with_another_filesystem();
+        let folder = disk.docs.join("folder");
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("large"), vec![7; 1 << 20]).unwrap();
+        disk.file("docs/folder/small");
+        disk.sh(&format!("mkdir -p 'my home/share' && {prepare}"));
+
+        match HOME_ONLY.delete(&folder) {
+            Err(Error::FileSystem { source, .. }) => assert_eq!(source.kind(), expected, "{prepare}: {source}"),
+            other => panic!("{prepare}: expected an error, got {other:?}"),
+        }
+        assert_eq!(fs::read(folder.join("large")).unwrap(), vec![7; 1 << 20]);
+        assert_eq!(fs::read(folder.join("small")).unwrap(), CONTENT);
+        assert_eq!(fs::read_dir(&disk.docs).unwrap().count(), 1, "{prepare}: something was made there");
+        assert_eq!(disk.trashed(), []);
+        if disk.home_trash().exists() {
+            assert!(is_empty(&disk.home_trash().join("files")) && is_empty(&disk.home_trash().join("info")));
+        }
+    }
+}

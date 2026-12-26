@@ -140,6 +140,7 @@ Nothing is protected until you say so: there is no hidden list.
 | `delete`, `delete_all` | into the bin |
 | `delete_with_info`, `delete_all_with_info` | into the bin, and answer what became of each |
 | `TrashContext::protect_paths`, `protect_by` | make a `GuardedContext` that refuses what is protected |
+| `TrashContext::home_trash_only` | Linux, BSD: one bin for all drives |
 | `os_limited::list`, `is_empty` | what is in the bin |
 | `os_limited::metadata` | the size of an item, or how many entries a folder has |
 | `os_limited::restore_all`, `restore_all_by_ref` | back to the old place |
@@ -203,6 +204,7 @@ Apple gives programs no official way to look into the bin. So on macOS only what
 
 - The [FreeDesktop trash](https://specifications.freedesktop.org/trash/1.0/), the one that GNOME, KDE and Xfce show.
 - Files in bind-mounted folders, as on NixOS with impermanence, go into the home trash and come back from there.
+- Another drive has its own bin. With `TrashContext::home_trash_only` all goes into the one in your home folder: from there it is copied.
 - For Flatpaks there is the feature `portal`. It can only move things to the bin.
 
 </details>

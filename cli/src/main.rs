@@ -28,6 +28,8 @@ Options:
   -r, -R, --recursive   taken as rm has it, and not needed: a folder goes whole
   -f, --force           what is not there is no error; nothing else changes, and
                         nothing is ever deleted for good instead
+      --home-trash      Linux, BSD: into the bin of the home folder, also from
+                        another drive; from there it is copied
       --yes             with --purge: do not ask
       --json            answer in JSON
   -h, --help            this help
@@ -55,6 +57,8 @@ enum Command {
 struct Request {
     command: Command,
     force: bool,
+    #[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
+    home_trash: bool,
     yes: bool,
     json: bool,
     /// Paths, or for the list words.
@@ -63,7 +67,7 @@ struct Request {
 
 fn parse(mut arguments: Parser) -> Result<Request, String> {
     let mut command = None;
-    let (mut recursive, mut force, mut yes, mut json) = (false, false, false, false);
+    let (mut recursive, mut force, mut home_trash, mut yes, mut json) = (false, false, false, false, false);
     let mut operands = Vec::new();
     while let Some(argument) = arguments.next().map_err(|error| text::clean(&error.to_string()))? {
         let chosen = match argument {
@@ -84,6 +88,10 @@ fn parse(mut arguments: Parser) -> Result<Request, String> {
                 force = true;
                 continue;
             }
+            Long("home-trash") => {
+                home_trash = true;
+                continue;
+            }
             Long("yes") => {
                 yes = true;
                 continue;
@@ -96,15 +104,18 @@ fn parse(mut arguments: Parser) -> Result<Request, String> {
         };
         // Who asks for help gets it, whatever else stands there.
         if matches!(chosen, Command::Help | Command::Version) {
-            return Ok(Request { command: chosen, force, yes, json, operands });
+            return Ok(Request { command: chosen, force, home_trash, yes, json, operands });
         }
         if command.replace(chosen).is_some_and(|before| before != chosen) {
             return Err("--list, --restore and --purge do not go together".into());
         }
     }
     let command = command.unwrap_or(Command::Trash);
-    if (recursive || force) && command != Command::Trash {
-        return Err("-r and -f are only for putting something into the bin".into());
+    if (recursive || force || home_trash) && command != Command::Trash {
+        return Err("-r, -f and --home-trash are only for putting something into the bin".into());
+    }
+    if home_trash && cfg!(any(windows, target_os = "macos")) {
+        return Err("--home-trash is only for Linux and BSD: here every drive has its own bin".into());
     }
     if yes && command != Command::Purge {
         return Err("--yes is only for --purge".into());
@@ -113,7 +124,7 @@ fn parse(mut arguments: Parser) -> Result<Request, String> {
     if operands.is_empty() && command != Command::List && !force {
         return Err("no path is given".into());
     }
-    Ok(Request { command, force, yes, json, operands })
+    Ok(Request { command, force, home_trash, yes, json, operands })
 }
 
 fn main() -> ExitCode {
@@ -175,7 +186,7 @@ fn change(request: &Request) -> (String, bool) {
         Command::Restore => ("restored", bin::restore(paths)),
         Command::Purge => ("deleted for good", bin::purge(paths, request.yes)),
         // Like rm, it says nothing of what went well.
-        _ => ("", bin::trash(paths, request.force)),
+        _ => ("", bin::trash(paths, request)),
     };
     let all_well = outcomes.iter().all(|outcome| outcome.error.is_none());
     if request.json {
