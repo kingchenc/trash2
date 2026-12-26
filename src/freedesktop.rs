@@ -23,6 +23,10 @@ use log::{debug, warn};
 
 use crate::{Error, TrashContext, TrashItem, TrashItemMetadata, TrashItemSize};
 
+#[cfg(target_os = "linux")]
+#[path = "common_mount.rs"]
+mod common_mount;
+
 type FsError = (PathBuf, std::io::Error);
 
 #[derive(Clone, Default, Debug)]
@@ -39,6 +43,8 @@ impl TrashContext {
         let home_trash_topdir = get_first_topdir_containing_path(&home_trash, &sorted_mount_points);
         debug!("The 'home trash' topdir is {:?}", home_trash_topdir);
         let uid = unsafe { libc::getuid() };
+        #[cfg(target_os = "linux")]
+        let mut mounts = None;
         for path in full_paths {
             debug!("Deleting {:?}", path);
             let topdir = get_first_topdir_containing_path(&path, &sorted_mount_points);
@@ -49,6 +55,16 @@ impl TrashContext {
                 // and its required subfolders in case they don't exist.
                 move_to_trash(path, &home_trash, None).map_err(|(p, e)| fs_error(p, e))?;
             } else {
+                // A bind mount shows a filesystem that may be that of the home trash as well. The
+                // file then belongs there, and gets there if a rename can bring it there.
+                #[cfg(target_os = "linux")]
+                if move_to_home_trash_of_same_filesystem(
+                    &path,
+                    &home_trash,
+                    mounts.get_or_insert_with(common_mount::Mounts::read),
+                ) {
+                    continue;
+                }
                 // Try the per-volume trash first ($topdir/.Trash/$uid or
                 // $topdir/.Trash-$uid).  When that fails because the
                 // mount-point root is not writable, fall back to the home
@@ -416,10 +432,88 @@ where
             let remaining: Vec<_> = std::iter::once(item).chain(iter).collect();
             return Err(Error::RestoreCollision { path: original_path, remaining_items: remaining });
         }
-        std::fs::rename(&file, &original_path).map_err(|e| fs_error(&file, e))?;
+        if let Err(e) = rename_across_mounts(&file, &original_path) {
+            // What was made above to keep the place must not pass for the restored item.
+            remove_placeholder(&original_path);
+            return Err(fs_error(&file, e));
+        }
         std::fs::remove_file(info_file).map_err(|e| fs_error(info_file, e))?;
     }
     Ok(())
+}
+
+/// Like `std::fs::rename`, and also from one mount to another where both show the same filesystem
+/// and a third mount shows both places.
+fn rename_across_mounts(from: &Path, to: &Path) -> std::io::Result<()> {
+    let result = std::fs::rename(from, to);
+    #[cfg(target_os = "linux")]
+    if let Err(error) = &result {
+        if error.kind() == ErrorKind::CrossesDevices {
+            let one_mount = || {
+                let (from_folder, to_folder) = (from.parent()?.canonicalize().ok()?, to.parent()?.canonicalize().ok()?);
+                common_mount::Mounts::read().open_through_one(&from_folder, &to_folder)
+            };
+            if let (Some(one_mount), Some(from), Some(to)) = (one_mount(), from.file_name(), to.file_name()) {
+                return one_mount.rename(from, to);
+            }
+        }
+    }
+    result
+}
+
+/// Removes the empty file or folder that kept the place for an item that did not come after all.
+/// Never anything with content.
+fn remove_placeholder(path: &Path) {
+    let removed = match path.symlink_metadata() {
+        Ok(metadata) if metadata.is_dir() => fs::remove_dir(path),
+        Ok(metadata) if metadata.is_file() && metadata.len() == 0 => fs::remove_file(path),
+        Ok(_) => return,
+        Err(error) => Err(error),
+    };
+    if let Err(error) = removed {
+        warn!("Cannot remove the placeholder {:?}: {}", path, error);
+    }
+}
+
+/// Moves `src`, which lies on another mount than the home trash, into the home trash if both are
+/// on the same filesystem and a rename can do it. Otherwise nothing is moved and the answer is
+/// `false`: the trash of the mount is the right one then.
+#[cfg(target_os = "linux")]
+fn move_to_home_trash_of_same_filesystem(src: &Path, home_trash: &Path, mounts: &common_mount::Mounts) -> bool {
+    // Something mounted at the source would stay there, and something mounted below it would be
+    // carried out of reach.
+    if mounts.any_within(src) {
+        return false;
+    }
+    let Some(src_folder) = src.parent() else { return false };
+    // The trash may not exist yet, and is not to be made for a file that does not go there.
+    let Some(existing) = home_trash.ancestors().find(|path| path.is_dir()) else { return false };
+    if mounts.open_through_one(src_folder, existing).is_none() {
+        return false;
+    }
+    let files_folder = home_trash.join("files");
+    let moved = std::fs::create_dir_all(&files_folder).map_err(|e| (files_folder.clone(), e)).and_then(|()| {
+        let one_mount = mounts
+            .open_through_one(src_folder, &files_folder)
+            .ok_or_else(|| (files_folder.clone(), std::io::Error::from(ErrorKind::CrossesDevices)))?;
+        move_to_trash_by(src, home_trash, None, |src, dst| {
+            try_creating_placeholders(src, dst)?;
+            let (Some(from), Some(to)) = (src.file_name(), dst.file_name()) else {
+                return Err((src.to_owned(), ErrorKind::InvalidInput.into()));
+            };
+            one_mount.rename(from, to).map_err(|e| {
+                remove_placeholder(dst);
+                (src.to_owned(), e)
+            })
+        })
+    });
+    match moved {
+        Ok(()) => true,
+        Err((path, error)) => {
+            debug!("The home trash cannot take {:?}: {:?}: {}", src, path, error);
+            false
+        }
+    }
 }
 
 /// According to the specification (see at the top of the file) there are two kinds of
@@ -477,6 +571,17 @@ fn move_to_trash(
     src: impl AsRef<Path>,
     trash_folder: impl AsRef<Path>,
     relative_to: Option<&Path>,
+) -> Result<(), FsError> {
+    move_to_trash_by(src, trash_folder, relative_to, |src, dst| move_items_no_replace(src, dst))
+}
+
+/// `move_item` moves the source to a place in the trash. An `AlreadyExists` error of it means that
+/// the place is taken, and the next one is tried.
+fn move_to_trash_by(
+    src: impl AsRef<Path>,
+    trash_folder: impl AsRef<Path>,
+    relative_to: Option<&Path>,
+    move_item: impl Fn(&Path, &Path) -> Result<(), FsError>,
 ) -> Result<(), FsError> {
     let src = src.as_ref();
     let original_path = match relative_to {
@@ -554,7 +659,7 @@ fn move_to_trash(
             }
         }
         let path = files_folder.join(&in_trash_name);
-        match move_items_no_replace(src, &path) {
+        match move_item(src, &path) {
             Err((path, error)) => {
                 debug!("Failed moving item to the trash (this is usually OK). {:?}", error);
                 // Try to delete the info file
@@ -589,11 +694,12 @@ fn move_items_no_replace(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> Result
 
     let needs_cross_device_copy = e.kind() == ErrorKind::CrossesDevices;
     if !needs_cross_device_copy {
+        remove_placeholder(dst);
         return Err((src.to_owned(), e));
     }
     if file_type.is_symlink() {
         // Copying a symlink this way would copy its target instead of the link.
-        fs::remove_file(dst).map_err(|e| (dst.to_owned(), e))?;
+        remove_placeholder(dst);
         return Err((src.to_owned(), e));
     }
 
@@ -776,26 +882,32 @@ fn read_mount_points(reader: impl BufRead) -> std::io::Result<Vec<PathBuf>> {
         if fields.next().is_none_or(|source| source.starts_with(b"#")) {
             continue;
         }
-        let Some(mut dir) = fields.next().filter(|dir| dir.starts_with(b"/") && !dir.contains(&0)) else {
+        let Some(dir) = fields.next().filter(|dir| dir.starts_with(b"/") && !dir.contains(&0)) else {
             continue;
         };
-        let mut bytes = Vec::with_capacity(dir.len());
-        // Decode in one pass so an escaped backslash cannot start another escape.
-        loop {
-            let (byte, rest) = match dir {
-                [b'\\', b'0', b'4', b'0', rest @ ..] => (b' ', rest),
-                [b'\\', b'0', b'1', b'1', rest @ ..] => (b'\t', rest),
-                [b'\\', b'0', b'1', b'2', rest @ ..] => (b'\n', rest),
-                [b'\\', b'1', b'3', b'4', rest @ ..] | [b'\\', b'\\', rest @ ..] => (b'\\', rest),
-                [byte, rest @ ..] => (*byte, rest),
-                [] => break,
-            };
-            bytes.push(byte);
-            dir = rest;
-        }
-        mount_points.push(OsString::from_vec(bytes).into());
+        mount_points.push(unescape_mount_field(dir));
     }
     Ok(mount_points)
+}
+
+/// A path as the mount tables write it, with its spaces and the like escaped.
+#[cfg(target_os = "linux")]
+fn unescape_mount_field(mut field: &[u8]) -> PathBuf {
+    let mut bytes = Vec::with_capacity(field.len());
+    // Decode in one pass so an escaped backslash cannot start another escape.
+    loop {
+        let (byte, rest) = match field {
+            [b'\\', b'0', b'4', b'0', rest @ ..] => (b' ', rest),
+            [b'\\', b'0', b'1', b'1', rest @ ..] => (b'\t', rest),
+            [b'\\', b'0', b'1', b'2', rest @ ..] => (b'\n', rest),
+            [b'\\', b'1', b'3', b'4', rest @ ..] | [b'\\', b'\\', rest @ ..] => (b'\\', rest),
+            [byte, rest @ ..] => (*byte, rest),
+            [] => break,
+        };
+        bytes.push(byte);
+        field = rest;
+    }
+    OsString::from_vec(bytes).into()
 }
 
 #[cfg(any(target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]

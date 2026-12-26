@@ -111,6 +111,29 @@ jobs:
           cargo build --example trash
           cargo test --test freedesktop_tests -- --ignored
 
+  # As root, in a mount namespace of its own: real ext4 and btrfs in loop devices.
+  mounts:
+    name: bind mounts
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The newest Rust
+        run: rustup toolchain install stable --component clippy,rustfmt --no-self-update
+      - name: Install the filesystems
+        run: bash .github/linux.sh e2fsprogs btrfs-progs
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Into the home trash and back
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo unshare --mount
+        run: |
+          cargo build --example trash
+          cargo test --test bind_mounts -- --ignored
+
   netbsd:
     name: NetBSD (build)
     runs-on: ubuntu-latest
@@ -246,7 +269,7 @@ jobs:
   # The one check a rule on main has to ask for: every job above ran and is green.
   all:
     name: all checks
-    needs: [test, portal, containers, netbsd, flatpak, lowest, interface, package]
+    needs: [test, portal, containers, mounts, netbsd, flatpak, lowest, interface, package]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
