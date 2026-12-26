@@ -107,13 +107,18 @@ fn links_do_not_lead_around_it() {
     trash.delete(&other).unwrap();
 
     // A link that only leads to it can go: that takes nothing along.
-    let trash = TrashContext::new().protect_paths([keep.join("inside")]).unwrap();
+    #[allow(unused_mut)]
+    let mut context = TrashContext::new();
+    // On the machines of GitHub Finder takes two minutes to refuse a link.
+    #[cfg(target_os = "macos")]
+    trash2::macos::TrashContextExtMacos::set_delete_method(&mut context, trash2::macos::DeleteMethod::NsFileManager);
+    let trash = context.protect_paths([keep.join("inside")]).unwrap();
     let result = trash.delete(&to_all);
-    if cfg!(any(windows, all(feature = "freedesktop", not(target_os = "macos")))) {
+    if cfg!(any(windows, target_os = "macos", feature = "freedesktop")) {
         result.unwrap();
         assert!(to_all.symlink_metadata().is_err());
     } else {
-        // The portal and Finder do not take links, but that is another error.
+        // The portal does not take links, but that is another error.
         assert!(!matches!(result, Err(GuardedError::Protected { .. })), "{result:?}");
     }
     assert_eq!(fs::read_to_string(keep.join("inside")).unwrap(), "content");
