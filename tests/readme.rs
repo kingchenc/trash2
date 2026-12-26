@@ -24,7 +24,10 @@ mod restore {
         );
 
         let place = super::place::Place::enter();
+        std::fs::write("thesis.txt", "important").unwrap();
         main().unwrap();
+        assert_eq!(std::fs::read_to_string("thesis.txt").unwrap(), "important");
+        std::fs::remove_file("thesis.txt").unwrap();
         assert!(place.trashed().is_empty());
         assert_eq!(std::fs::read_dir(place.path()).unwrap().count(), 0);
     }

@@ -1,13 +1,11 @@
+use trash2::delete_with_info;
 use trash2::os_limited::restore_all;
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let file = std::env::current_dir()?.join("still-needed.txt");
-    std::fs::write(&file, "important")?;
+fn main() -> Result<(), trash2::Error> {
+    // Into the bin:
+    let file = "thesis.txt";
+    let item = delete_with_info(file)?;
 
-    let item = trash2::delete_with_info(&file)?;
-    restore_all(item)?;
-
-    assert_eq!(std::fs::read_to_string(&file)?, "important");
-    std::fs::remove_file(&file)?;
-    Ok(())
+    // Oops. Back to where it was:
+    restore_all(item)
 }
