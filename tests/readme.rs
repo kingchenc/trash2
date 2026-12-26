@@ -4,7 +4,8 @@
 
 #![cfg(any(
     target_os = "windows",
-    all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android"), feature = "freedesktop")
+    target_os = "macos",
+    all(unix, not(target_os = "ios"), not(target_os = "android"), feature = "freedesktop")
 ))]
 
 #[allow(dead_code, clippy::new_without_default)]
@@ -25,6 +26,7 @@ mod restore {
 
         let place = super::place::Place::enter();
         main().unwrap();
+        #[cfg(not(target_os = "macos"))]
         assert!(place.trashed().is_empty());
         assert_eq!(std::fs::read_dir(place.path()).unwrap().count(), 0);
     }

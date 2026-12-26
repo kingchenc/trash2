@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## 5.7.0
 
+Every public name and signature of 5.6.0 is as it was.
+
+### Added
+
+- macOS: `os_limited` with `restore_all`, `restore_all_by_ref`, `purge_all` and `metadata`, for the items that `delete_with_info` gives ([trash-rs#8](https://github.com/Byron/trash-rs/issues/8)). Nothing is replaced: if the place is taken, the item stays in the trash and comes back in `RestoreCollision`. An item that has left the trash is refused, also if another file lies at its path there by now. There is no `list`: macOS tells no program where something in the trash was.
+
+### Changed
+
+- macOS: `time_deleted` of an item is the time that the filesystem notes, and that Finder shows as the date it was added, where it was that of our clock before.
+
 ### Fixed
 
 - Windows: `purge_all` takes what the recycle bin noted of an item along, a small file beside it, as Explorer does. It stayed there until the bin was emptied, and was not listed.

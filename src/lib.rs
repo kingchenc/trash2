@@ -97,18 +97,13 @@ use macos as platform;
 pub const DEFAULT_TRASH_CTX: TrashContext = TrashContext::new();
 
 /// The examples of the README are built with those of the documentation, tests/readme.rs runs the
-/// one that restores. That is what macOS and the portal cannot.
+/// one that restores. That is what the portal cannot.
 #[cfg(all(
     doctest,
     any(
         target_os = "windows",
-        all(
-            unix,
-            not(target_os = "macos"),
-            not(target_os = "ios"),
-            not(target_os = "android"),
-            feature = "freedesktop"
-        )
+        target_os = "macos",
+        all(unix, not(target_os = "ios"), not(target_os = "android"), feature = "freedesktop")
     )
 ))]
 #[doc = include_str!("../README.md")]
@@ -183,9 +178,9 @@ impl TrashContext {
     /// Moves a file or directory to the trash like [`Self::delete`], and answers what it is there.
     ///
     /// The item is the one the system itself names for this very file. It is not looked for in the
-    /// trash, so it is the right one also when others were deleted from the same place. On Windows
-    /// and with the Freedesktop backend it can be given to `os_limited::restore_all` and
-    /// `os_limited::purge_all`. On macOS its `id` is the path the file has in the trash.
+    /// trash, so it is the right one also when others were deleted from the same place. It can be
+    /// given to `os_limited::restore_all` and `os_limited::purge_all`. On macOS its `id` is the
+    /// path the file has in the trash.
     ///
     /// `Ok(None)` means that the file is in the trash and the system does not say as what. The
     /// Portal backend never does. An error means that the file was not moved, unless it says
@@ -533,11 +528,23 @@ pub struct TrashItemMetadata {
 
 #[cfg(any(
     target_os = "windows",
-    all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android"), feature = "freedesktop")
+    target_os = "macos",
+    all(unix, not(target_os = "ios"), not(target_os = "android"), feature = "freedesktop")
 ))]
 pub mod os_limited {
     //! This module provides functionality which is only supported on Windows and
-    //! Linux or other Freedesktop Trash compliant environment.
+    //! Linux or other Freedesktop Trash compliant environment, and in part on macOS.
+    //!
+    //! # macOS
+    //!
+    //! What [`delete_with_info`](crate::delete_with_info) gave can be restored, purged and looked
+    //! at. An item is only touched as long as it lies in the trash: once it has left, another file
+    //! can get its path there, and that is refused with an error. So is an item on a filesystem
+    //! that does not note when a file came to its folder.
+    //!
+    //! There is no `list` and no `is_empty`, because macOS tells no program where something in the
+    //! trash was. It can also refuse a program to touch the trash. Then the error says so, and the
+    //! item stays there.
 
     use std::{borrow::Borrow, collections::HashSet};
 
@@ -554,6 +561,7 @@ pub mod os_limited {
     /// let trash_items = list().unwrap();
     /// println!("{:#?}", trash_items);
     /// ```
+    #[cfg(not(target_os = "macos"))]
     pub fn list() -> Result<Vec<TrashItem>, Error> {
         platform::list()
     }
@@ -572,6 +580,7 @@ pub mod os_limited {
     ///     println!("Trash contains at least one item");
     /// }
     /// ```
+    #[cfg(not(target_os = "macos"))]
     pub fn is_empty() -> Result<bool, Error> {
         platform::is_empty()
     }
@@ -608,17 +617,17 @@ pub mod os_limited {
     ///
     /// ```
     /// use std::fs::File;
-    /// use trash2::{delete, os_limited::{list, metadata, purge_all}};
+    /// use trash2::{delete_with_info, os_limited::{metadata, purge_all}};
     ///
     /// # #[allow(dead_code)] mod place { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/place/mod.rs")); }
     /// # let place = place::Place::enter();
     /// let filename = "trash-metadata-example";
     /// File::create_new(filename).unwrap();
-    /// delete(filename).unwrap();
-    /// let selected: Vec<_> = list().unwrap().into_iter().filter(|x| x.name == filename).collect();
-    /// assert_eq!(selected.len(), 1);
-    /// println!("{:#?}", metadata(&selected[0]).unwrap());
-    /// purge_all(selected).unwrap();
+    /// # place.note(filename);
+    /// if let Some(item) = delete_with_info(filename).unwrap() {
+    ///     println!("{:#?}", metadata(&item).unwrap());
+    ///     purge_all([item]).unwrap();
+    /// }
     /// ```
     pub fn metadata(item: &TrashItem) -> Result<TrashItemMetadata, Error> {
         platform::metadata(item)
@@ -663,23 +672,22 @@ pub mod os_limited {
     ///
     /// ```
     /// use std::fs::File;
-    /// use trash2::{delete, os_limited::{list, purge_all}};
+    /// use trash2::{delete_with_info, os_limited::purge_all};
     ///
     /// # #[allow(dead_code)] mod place { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/place/mod.rs")); }
     /// # let place = place::Place::enter();
     /// let filename = "trash-purge_all-example-ownership";
     /// File::create_new(filename).unwrap();
-    /// delete(filename).unwrap();
-    /// // Collect the filtered list just so that we can make sure there's exactly one element.
-    /// // There's no need to `collect` it otherwise.
-    /// let selected: Vec<_> = list().unwrap().into_iter().filter(|x| x.name == filename).collect();
-    /// assert_eq!(selected.len(), 1);
-    /// purge_all(selected).unwrap();
+    /// # place.note(filename);
+    /// let item = delete_with_info(filename).unwrap();
+    /// # assert!(item.is_some());
+    /// purge_all(item).unwrap();
     /// ```
     ///
-    /// Taking items' reference:
+    /// Taking items' reference, with those that `list` finds. macOS has no `list`:
     ///
     /// ```
+    /// # #[cfg(not(target_os = "macos"))] {
     /// use std::fs::File;
     /// use trash2::{delete, os_limited::{list, purge_all}};
     ///
@@ -692,6 +700,7 @@ pub mod os_limited {
     /// selected.retain(|x| x.name == filename);
     /// assert_eq!(selected.len(), 1);
     /// purge_all(&selected).unwrap();
+    /// # }
     /// ```
     pub fn purge_all<I>(items: I) -> Result<(), Error>
     where
@@ -721,27 +730,33 @@ pub mod os_limited {
     /// What the Recycle Bin noted of the item, a file of about 150 bytes, stays there until the
     /// bin is emptied, just as after a restore by Explorer. It is not listed.
     ///
+    /// # macOS
+    ///
+    /// An item goes back by a move within its volume. If its folder leads to another one by now,
+    /// that is an error, and the item stays in the trash.
+    ///
     /// # Example
     ///
     /// Basic usage:
     ///
     /// ```
     /// use std::fs::File;
-    /// use trash2::{delete, os_limited::{list, restore_all}};
+    /// use trash2::{delete_with_info, os_limited::restore_all};
     ///
     /// # #[allow(dead_code)] mod place { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/place/mod.rs")); }
     /// # let place = place::Place::enter();
     /// let file = std::env::current_dir().unwrap().join("trash-restore-example");
     /// File::create_new(&file).unwrap();
-    /// delete(&file).unwrap();
-    /// let item = list().unwrap().into_iter().find(|item| item.original_path() == file).unwrap();
-    /// restore_all([item]).unwrap();
+    /// # place.note(&file);
+    /// let item = delete_with_info(&file).unwrap();
+    /// restore_all(item).unwrap();
     /// assert!(file.exists());
     /// ```
     ///
     /// Retry restoring when encountering [`RestoreCollision`] error:
     ///
     /// ```no_run
+    /// # #[cfg(not(target_os = "macos"))] {
     /// use trash2::os_limited::{list, restore_all};
     /// use trash2::Error::RestoreCollision;
     ///
@@ -751,6 +766,7 @@ pub mod os_limited {
     ///     remaining_items.retain(|e| e.original_path() != path);
     ///     restore_all(remaining_items).unwrap();
     /// }
+    /// # }
     /// ```
     ///
     /// [`RestoreCollision`]: Error::RestoreCollision
@@ -772,19 +788,20 @@ pub mod os_limited {
     ///
     /// ```
     /// use std::fs::File;
-    /// use trash2::{delete_all, os_limited::{list, restore_all_by_ref}};
+    /// use trash2::{delete_all_with_info, os_limited::restore_all_by_ref};
     /// # #[allow(dead_code)] mod place { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/place/mod.rs")); }
     /// # let place = place::Place::enter();
     ///
     /// let folder = std::env::current_dir().unwrap();
     /// File::create_new("letter.txt").unwrap();
     /// File::create_new("notes.txt").unwrap();
-    /// delete_all(["letter.txt", "notes.txt"]).unwrap();
+    /// # place.note("letter.txt");
+    /// # place.note("notes.txt");
+    /// let answers = delete_all_with_info(["letter.txt", "notes.txt"]).unwrap();
+    /// let items: Vec<_> = answers.into_iter().filter_map(|answer| answer.unwrap()).collect();
     ///
-    /// let items = list().unwrap();
-    /// let from_here = |item: &&trash2::TrashItem| item.original_parent == folder;
-    /// restore_all_by_ref(items.iter().filter(from_here)).unwrap();
-    /// for item in items.iter().filter(from_here) {
+    /// restore_all_by_ref(&items).unwrap();
+    /// for item in &items {
     ///     println!("{:?} is back", item.name);
     /// }
     /// # assert!(folder.join("letter.txt").exists() && folder.join("notes.txt").exists());

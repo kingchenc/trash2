@@ -14,6 +14,9 @@ use objc2_foundation::{NSFileManager, NSURL};
 
 use crate::{into_unknown, Error, TrashContext, TrashItem, Trashed};
 
+mod items;
+pub(crate) use items::{metadata, purge_all, restore_all};
+
 #[derive(Copy, Clone, Debug)]
 /// There are 2 ways to trash files: via the ≝Finder app or via the OS NsFileManager call
 ///
@@ -121,12 +124,15 @@ impl Original {
             warn!("{:?} is said to be {in_trash:?}, which is another file", self.path);
             return None;
         }
-        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+        let time_deleted = items::time_added(&in_trash).ok().flatten().unwrap_or_else(|| {
+            let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+            now.map_or(-1, |since| since.as_secs() as i64)
+        });
         Some(TrashItem {
             id: in_trash.into(),
             name: self.path.file_name().unwrap_or_default().to_owned(),
             original_parent: self.path.parent().unwrap_or(Path::new("/")).to_owned(),
-            time_deleted: now.map_or(-1, |since| since.as_secs() as i64),
+            time_deleted,
         })
     }
 }

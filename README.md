@@ -15,7 +15,7 @@
   <a href="https://github.com/kingchenc/trash2/blob/main/Cargo.toml"><img src="https://img.shields.io/crates/msrv/trash2?label=Rust&color=5b95ff" alt="Lowest Rust"></a>
 </p>
 
-A Rust library that moves files and folders to the recycle bin on Windows, Linux and macOS. On Windows and Linux it also lists what lies there, restores it and deletes it for good.
+A Rust library that moves files and folders to the recycle bin on Windows, Linux and macOS. On Windows and Linux it also lists what lies there, restores it and deletes it for good. On macOS it does the last two with what it moved there itself.
 
 What cannot go into the trash is refused with an error. It is not deleted instead.
 
@@ -32,7 +32,7 @@ fn main() -> Result<(), trash2::Error> {
 }
 ```
 
-And back again, on Windows and Linux:
+And back again:
 
 ```rust,no_run
 use trash2::os_limited::restore_all;
@@ -50,7 +50,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`delete_with_info` answers the very item that the system made of the file. `os_limited::list` gives all that lie in the trash.
+`delete_with_info` answers the very item that the system made of the file. On Windows and Linux, `os_limited::list` gives all that lie in the trash.
 
 ## Changing over from `trash`
 
@@ -73,12 +73,14 @@ Features of `trash` that you have switched on or off stay as they are.
 |---|:---:|:---:|:---:|
 | Move to the trash | ✅ | ✅ | ✅ |
 | List what is in it | ✅ | ✅ | ❌ |
-| Restore | ✅ | ✅ | ❌ |
-| Delete for good | ✅ | ✅ | ❌ |
+| Restore | ✅ | ✅ | ✅ ¹ |
+| Delete for good | ✅ | ✅ | ✅ ¹ |
+
+¹ What `delete_with_info` moved there. Anything else in the trash of macOS cannot be restored by a program.
 
 - **Windows**: the recycle bin, through the Shell.
 - **Linux, BSD**: the [FreeDesktop trash](https://specifications.freedesktop.org/trash-spec/trashspec-1.0.html) that GNOME, KDE and Xfce use too. In a Flatpak, take the feature `portal`: it can only move things to the trash.
-- **macOS**: through Finder, or through `NSFileManager`, which is faster and needs no permission. Apple gives programs no way to list or restore what is in the trash.
+- **macOS**: through Finder, or through `NSFileManager`, which is faster and needs no permission. Apple gives programs no way to ask what is in the trash and where it was, so there is no list. An item of `delete_with_info` is restored within its volume.
 
 ## Protected paths
 
@@ -111,7 +113,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 - Linux: files in bind-mounted folders go into the home trash when that is on the same filesystem, and come back from there. Before, each such folder got a `.Trash-1000` of its own.
 - Linux: a restore that fails leaves no empty file where the real one should be.
-- `delete_with_info` says as what a file lies in the trash, on macOS too.
+- `delete_with_info` says as what a file lies in the trash, and on macOS too it can be restored from there.
 - Windows: a restore never replaces a file.
 - Linux: what came into the trash from another filesystem can be restored.
 
