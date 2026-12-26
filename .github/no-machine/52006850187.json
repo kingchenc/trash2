@@ -1,0 +1,107 @@
+{
+  "run": {
+    "id": 52006850187,
+    "name": "CI",
+    "event": "pull_request",
+    "head_branch": "safer-than-trash",
+    "workflow_id": 469553376,
+    "run_attempt": 1,
+    "status": "completed",
+    "conclusion": "cancelled"
+  },
+  "jobs": {
+    "total_count": 15,
+    "jobs": [
+      {
+        "name": "interface of trash 5.4.2",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "runner_name": ""
+      },
+      {
+        "name": "test • ubuntu-latest",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "runner_name": ""
+      },
+      {
+        "name": "NetBSD (build)",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "runner_name": ""
+      },
+      {
+        "name": "test • macos-latest",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "runner_name": ""
+      },
+      {
+        "name": "lowest Rust • ubuntu-latest",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "runner_name": ""
+      },
+      {
+        "name": "portal",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "runner_name": ""
+      },
+      {
+        "name": "cargo-deny (dependencies)",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "runner_name": ""
+      },
+      {
+        "name": "lowest Rust • macos-latest",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "runner_name": ""
+      },
+      {
+        "name": "containers",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "runner_name": ""
+      },
+      {
+        "name": "bind mounts",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "runner_name": ""
+      },
+      {
+        "name": "package (crates.io, dry run)",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "runner_name": ""
+      },
+      {
+        "name": "test • windows-latest",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "runner_name": ""
+      },
+      {
+        "name": "Flatpak",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "runner_name": ""
+      },
+      {
+        "name": "lowest Rust • windows-latest",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "runner_name": ""
+      },
+      {
+        "name": "all checks",
+        "status": "completed",
+        "conclusion": "failure",
+        "runner_name": "GitHub Actions 1000014685"
+      }
+    ]
+  }
+}

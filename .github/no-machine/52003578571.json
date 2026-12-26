@@ -1,0 +1,35 @@
+{
+  "run": {
+    "id": 52003578571,
+    "name": "Release",
+    "event": "pull_request",
+    "head_branch": "first-release",
+    "workflow_id": 469569604,
+    "run_attempt": 1,
+    "status": "completed",
+    "conclusion": "failure"
+  },
+  "jobs": {
+    "total_count": 3,
+    "jobs": [
+      {
+        "name": "pack and build",
+        "status": "completed",
+        "conclusion": "failure",
+        "runner_name": "GitHub Actions 1000014522"
+      },
+      {
+        "name": "crates.io",
+        "status": "completed",
+        "conclusion": "skipped",
+        "runner_name": null
+      },
+      {
+        "name": "release on GitHub",
+        "status": "completed",
+        "conclusion": "skipped",
+        "runner_name": null
+      }
+    ]
+  }
+}
