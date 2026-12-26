@@ -46,8 +46,11 @@ jobs:
         run: bash .github/crates.sh tag "$GITHUB_REF_NAME"
       - name: The script knows what crates.io says
         run: bash .github/crates.test.sh
+      # What is built later, here and by the jobs below, goes by this lock file.
       - name: Pack and build
-        run: bash .github/crates.sh check
+        run: |
+          cargo generate-lockfile
+          bash .github/crates.sh check
       - name: Put the files together
         run: |
           mkdir release

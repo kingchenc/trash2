@@ -25,8 +25,9 @@ fi
 brew tap-new --no-git "$tap" >/dev/null
 cp "$work/trash2.rb" "$(brew --repository "$tap")/Formula/"
 brew style "$tap/trash2"
+# Its whole name also says that this formula is trusted: without that Homebrew takes none.
+brew install "$tap/trash2"
 brew audit --formula "$tap/trash2"
-brew install --formula "$tap/trash2"
 brew test "$tap/trash2"
 
 program=$(brew --prefix)/bin/trash2

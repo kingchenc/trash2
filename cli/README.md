@@ -11,7 +11,7 @@ With Homebrew, on macOS and Linux:
 ```bash
 brew tap kingchenc/trash2 \
   https://github.com/kingchenc/trash2
-brew install trash2
+brew install kingchenc/trash2/trash2
 ```
 
 Or take it finished from [the newest release](https://github.com/kingchenc/trash2/releases/latest): one file, for Windows, Linux and macOS.
