@@ -37,7 +37,7 @@ cargo remove trash
 cargo add trash2 --rename trash
 ```
 
-By hand it is one line in `Cargo.toml`: `trash = { package = "trash2", version = "5.6" }`
+By hand it is one line in `Cargo.toml`: `trash = { package = "trash2", version = "5.7" }`
 
 ### Try it
 
