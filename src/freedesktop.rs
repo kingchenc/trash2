@@ -1,5 +1,5 @@
 //! This implementation will manage the trash according to the Freedesktop Trash specification,
-//! version 1.0 found at <https://specifications.freedesktop.org/trash-spec/trashspec-1.0.html>
+//! version 1.0 found at <https://specifications.freedesktop.org/trash/1.0/>
 //!
 //! Most -if not all- Linux based desktop operating systems implement the Trash according to this specification.
 //! In other words: I looked, but I could not find any Linux based desktop OS that used anything else than the
@@ -690,7 +690,7 @@ fn move_to_trash_by(
     std::fs::create_dir_all(&info_folder).map_err(|e| (info_folder.to_owned(), e))?;
 
     // This kind of validity must only apply ot administrator style trash folders
-    // See Trash directories, (1) at https://specifications.freedesktop.org/trash-spec/trashspec-1.0.html
+    // See Trash directories, (1) at https://specifications.freedesktop.org/trash/1.0/
     //assert_eq!(folder_validity(trash_folder)?, TrashValidity::Valid);
 
     // When trashing a file one must make sure that every trashed item is uniquely named.
@@ -850,7 +850,7 @@ fn folder_validity(path: impl AsRef<Path>) -> Result<TrashValidity, FsError> {
 }
 
 /// Corresponds to the definition of "home_trash" from
-/// https://specifications.freedesktop.org/trash-spec/trashspec-1.0.html
+/// https://specifications.freedesktop.org/trash/1.0/
 fn home_trash() -> Result<PathBuf, Error> {
     if let Some(data_home) = std::env::var_os("XDG_DATA_HOME") {
         if !data_home.is_empty() {

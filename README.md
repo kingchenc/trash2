@@ -63,9 +63,9 @@ The file now lies in the recycle bin, where the user finds it too.
 
 | | |
 |---|---|
-| 🗑️ **Delete, but safely** | Files, folders or hundreds at once go into the system's own bin. What cannot go there gives an error and is **never deleted for good instead**. |
+| 🗑️ **Delete, but safely** | Files, folders or hundreds at once go into the system's own bin. What cannot go there gives an error. On Windows and Linux it is **never deleted for good instead**. |
 | ↩️ **Undo in one line** | `delete_with_info` hands you the very item in the bin. Give it to `restore_all` and the file is back. |
-| 👀 **Look inside** | Name, old place, time of deletion and size of everything in the bin. |
+| 👀 **Look inside** | Name, old place and time of deletion of everything in the bin, and how large each file is. |
 | 🛡️ **Protect what matters** | Name paths that must never go, or bring a check of your own. Links, `..` and short names do not get around it. |
 | 🧯 **Restore overwrites nothing** | Is there a new file at the old place? Then the old one stays in the bin, and you are told. |
 | 💾 **Across drives, whole or not at all** | A copy only counts once it is complete and written to the disk. No half files. |
@@ -154,10 +154,10 @@ Nothing is protected until you say so: there is no hidden list.
 <details>
 <summary><b>When something goes wrong</b></summary>
 
-- `RestoreCollision`: something else lies at the old place. `path` says where, `remaining_items` holds all that is still in the bin, so you can go on with them.
+- `RestoreCollision`: something else lies at the old place. `path` says where, and `remaining_items` holds those of your items that are not back yet, so you can go on with them.
 - `RestoreTwins`: two of the items come from the same place. None was restored.
-- `TargetedRoot`: somebody tried to delete a whole drive. Nothing was moved.
-- `CouldNotAccess`: it is not there, or you may not touch it.
+- `TargetedRoot`: somebody tried to delete `/` or `C:\`. Nothing was moved.
+- `Os`, `FileSystem` or `CanonicalizePath`: it is not there, or you may not touch it. Which one it is depends on the system.
 - `GuardedError::Protected`: you protected it. Nothing was moved.
 
 </details>
@@ -201,7 +201,7 @@ Apple gives programs no official way to look into the bin. So on macOS only what
 <details>
 <summary><b>🐧 Linux and BSD</b></summary>
 
-- The [FreeDesktop trash](https://specifications.freedesktop.org/trash-spec/trashspec-1.0.html), the one that GNOME, KDE and Xfce show.
+- The [FreeDesktop trash](https://specifications.freedesktop.org/trash/1.0/), the one that GNOME, KDE and Xfce show.
 - Files in bind-mounted folders, as on NixOS with impermanence, go into the home trash and come back from there.
 - For Flatpaks there is the feature `portal`. It can only move things to the bin.
 
@@ -211,6 +211,7 @@ Apple gives programs no official way to look into the bin. So on macOS only what
 <summary><b>🍎 macOS</b></summary>
 
 - **Finder** is the default: with its sound and with *Put Back* in its menu. macOS may ask the user for permission once.
+- Where a drive has no bin, as some network drives, Finder may ask the user whether to delete at once. With a yes the file is gone.
 - **NSFileManager** is faster and needs no permission. In some versions of macOS *Put Back* is missing then. Choose it with `TrashContextExtMacos::set_delete_method`.
 
 </details>
