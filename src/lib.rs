@@ -46,6 +46,9 @@ use log::trace;
 mod guard;
 pub use guard::{GuardedContext, GuardedError};
 
+#[cfg(all(target_os = "windows", feature = "elevation"))]
+pub use platform::elevation::Elevation;
+
 #[cfg(test)]
 pub mod tests;
 

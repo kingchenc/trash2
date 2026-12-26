@@ -49,12 +49,22 @@ fn is_root(path: &Path) -> bool {
 }
 
 #[cfg(windows)]
-fn context(_request: &Request) -> TrashContext {
-    TrashContext::new()
+pub use trash2::Elevation;
+#[cfg(not(windows))]
+pub type Elevation = ();
+
+#[cfg(windows)]
+fn context(request: &Request, elevation: Elevation) -> TrashContext {
+    let context = TrashContext::new();
+    if request.elevate {
+        context.ask_for_elevation(elevation)
+    } else {
+        context
+    }
 }
 
 #[cfg(target_os = "macos")]
-fn context(_request: &Request) -> TrashContext {
+fn context(_request: &Request, (): Elevation) -> TrashContext {
     let mut context = TrashContext::new();
     // It needs no permission, and works where no Finder runs, over SSH for one.
     trash2::macos::TrashContextExtMacos::set_delete_method(&mut context, trash2::macos::DeleteMethod::NsFileManager);
@@ -62,12 +72,19 @@ fn context(_request: &Request) -> TrashContext {
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn context(request: &Request) -> TrashContext {
+fn context(request: &Request, (): Elevation) -> TrashContext {
     TrashContext::new().home_trash_only(request.home_trash)
 }
 
-pub fn trash(paths: Vec<PathBuf>, request: &Request) -> Vec<Outcome> {
-    let context = context(request);
+/// Whether it was refused for want of rights: `COPYENGINE_E_REQUIRES_ELEVATION`,
+/// `COPYENGINE_E_ACCESS_DENIED_SRC` or `E_ACCESSDENIED`.
+fn needs_rights(error: &Error) -> bool {
+    cfg!(windows)
+        && matches!(error, Error::Os { code, .. } if [0x8027_0002, 0x8027_0021, 0x8007_0005].contains(&(*code as u32)))
+}
+
+pub fn trash(paths: Vec<PathBuf>, request: &Request, elevation: Elevation) -> Vec<Outcome> {
+    let context = context(request, elevation);
 
     // Looked at before the first is moved, so that the order of the answers is that of the paths.
     let refusals: Vec<_> = paths
@@ -94,7 +111,11 @@ pub fn trash(paths: Vec<PathBuf>, request: &Request) -> Vec<Outcome> {
         let error = refusal.or_else(|| {
             let error = answers.next().expect("there is an answer for each path").err()?;
             // Given twice, or gone meanwhile.
-            Some(if is_missing(&path) { not_there(&path) } else { describe(error) })
+            if is_missing(&path) {
+                return Some(not_there(&path));
+            }
+            let hint = if needs_rights(&error) && !request.elevate { "; --elevate asks for the rights" } else { "" };
+            Some(describe(error) + hint)
         });
         if request.force && error.is_some() && !path.as_os_str().is_empty() && is_missing(&path) {
             continue;

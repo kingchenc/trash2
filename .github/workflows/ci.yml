@@ -62,6 +62,11 @@ jobs:
         run: bash .github/test.sh
       - name: Test without jiff
         run: bash .github/test.sh --no-default-features --features ${{ matrix.without_jiff }}
+      - name: Test the second start for administrator rights
+        if: runner.os == 'Windows'
+        run: |
+          cargo clippy --all-targets --features elevation -- -D warnings
+          bash .github/test.sh --features elevation
       - name: Test the program
         run: bash .github/test.sh -p trash2-cli
       - name: Documentation

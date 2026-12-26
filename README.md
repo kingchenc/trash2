@@ -156,6 +156,7 @@ Nothing is protected until you say so: there is no hidden list.
 | `delete`, `delete_all` | into the bin |
 | `delete_with_info`, `delete_all_with_info` | into the bin, and answer what became of each |
 | `TrashContext::protect_paths`, `protect_by` | make a `GuardedContext` that refuses what is protected |
+| `TrashContext::ask_for_elevation` | Windows: asks for administrator rights where a file needs them |
 | `TrashContext::home_trash_only` | Linux, BSD: one bin for all drives |
 | `os_limited::list`, `is_empty` | what is in the bin |
 | `os_limited::metadata` | the size of an item, or how many entries a folder has |
@@ -244,6 +245,7 @@ Apple gives programs no official way to look into the bin. So on macOS only what
 | `portal` | | Linux, FreeBSD: the desktop portal, for Flatpaks. Without the default features |
 | `coinit_apartmentthreaded` | ✅ | Windows: how COM is started |
 | `coinit_multithreaded`, `coinit_disable_ole1dde`, `coinit_speed_over_memory` | | Windows: the other ways to start COM |
+| `elevation` | | Windows: lets your program ask for administrator rights, see `Elevation` |
 | `chrono` | | The old name of `jiff` |
 
 </details>

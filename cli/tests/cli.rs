@@ -224,6 +224,7 @@ fn what_is_not_understood_does_nothing() {
         &["--purge", "-f", &file],
         &["--list", "-r"],
         &["--restore", "--home-trash", &file],
+        &["--list", "--elevate"],
         &["--force=yes", &file],
         &[],
         &["-r"],
@@ -297,6 +298,21 @@ fn the_home_trash_is_a_choice_of_linux() {
     } else {
         assert_eq!((code, complaint.as_str()), (0, ""));
         assert_eq!(place.in_the_bin(), [file]);
+    }
+}
+
+/// What is not there never gets as far as a question. No test here may come nearer to one.
+#[test]
+#[serial]
+fn administrator_rights_are_a_choice_of_windows() {
+    let place = Place::new();
+    let (code, _, complaint) = place.run(&["--elevate", &place.name("missing")]);
+    if cfg!(windows) {
+        assert_eq!(code, 1);
+        assert!(complaint.contains("no such file"), "{complaint}");
+    } else {
+        assert_eq!(code, 2);
+        assert!(complaint.contains("only for Windows"), "{complaint}");
     }
 }
 

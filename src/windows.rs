@@ -21,6 +21,9 @@ use windows::{
 
 #[path = "copy_windows.rs"]
 mod copy;
+#[cfg(feature = "elevation")]
+#[path = "elevation.rs"]
+pub mod elevation;
 
 const SCID_ORIGINAL_LOCATION: PROPERTYKEY = PROPERTYKEY { fmtid: PSGUID_DISPLACED, pid: PID_DISPLACED_FROM };
 const SCID_DATE_DELETED: PROPERTYKEY = PROPERTYKEY { fmtid: PSGUID_DISPLACED, pid: PID_DISPLACED_DATE };
@@ -180,10 +183,16 @@ fn is_dos_device_name(name: &OsStr) -> bool {
 }
 
 #[derive(Clone, Default, Debug)]
-pub struct PlatformTrashContext;
+pub struct PlatformTrashContext {
+    #[cfg(feature = "elevation")]
+    elevation: bool,
+}
 impl PlatformTrashContext {
     pub const fn new() -> Self {
-        PlatformTrashContext
+        Self {
+            #[cfg(feature = "elevation")]
+            elevation: false,
+        }
     }
 }
 impl TrashContext {
@@ -223,8 +232,18 @@ impl TrashContext {
 
     /// Removes all files and folder paths recursively.
     pub(crate) fn delete_all_canonicalized(&self, full_paths: Vec<PathBuf>) -> Result<(), Error> {
-        self.delete_specified_canonicalized(full_paths)?;
-        Ok(())
+        #[cfg(feature = "elevation")]
+        if self.platform_specific.elevation {
+            let mut errors = self.delete_all_canonicalized_with_info(full_paths)?.into_iter().filter_map(Result::err);
+            let Some(mut first) = errors.next() else { return Ok(()) };
+            if let (Error::Os { description, .. } | Error::Unknown { description }, more @ 1..) =
+                (&mut first, errors.count())
+            {
+                description.push_str(&format!(" (and {more} more item(s))"));
+            }
+            return Err(first);
+        }
+        self.delete_specified_canonicalized(full_paths)
     }
 
     pub(crate) fn delete_all_canonicalized_with_info(&self, full_paths: Vec<PathBuf>) -> Result<Vec<Trashed>, Error> {
@@ -238,7 +257,13 @@ impl TrashContext {
                 Err(err) => Err(Error::Os { code: err.code().0, description: describe_item_failure(path, err.code()) }),
             }
         };
-        Ok(parsing_names(&full_paths)?.iter().map(trash).collect())
+        #[cfg_attr(not(feature = "elevation"), allow(unused_mut))]
+        let mut answers: Vec<_> = parsing_names(&full_paths)?.iter().map(trash).collect();
+        #[cfg(feature = "elevation")]
+        if self.platform_specific.elevation {
+            elevation::retry(&full_paths, &mut answers);
+        }
+        Ok(answers)
     }
 }
 

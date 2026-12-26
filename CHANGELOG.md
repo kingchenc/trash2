@@ -13,6 +13,7 @@ Every public name and signature of 5.7.0 is as it was.
 
 - The command `trash2`, a package of its own: `cargo install trash2-cli`, by Homebrew, or finished for Windows, Linux and macOS at the release ([trash-rs#72](https://github.com/Byron/trash-rs/issues/72)). It puts files and folders into the bin. On Windows, Linux and BSD it also lists, restores and purges what is there, with `--json` for scripts. The library has no new dependency by it.
 - Linux, BSD: `TrashContext::home_trash_only` puts everything into the home trash, from other drives too, and `trash2 --home-trash` does the same. That is a copy there, made whole before the original goes. It is off unless the caller chooses it: the trash of the drive stays the first choice, as the specification has it.
+- Windows: with the feature `elevation`, `TrashContext::ask_for_elevation` has Windows ask the user for administrator rights where a file needs them, once for all files of a call, and `trash2 --elevate` does the same. The program is started a second time then, with the rights, and recycles these files in the same way as ever: what cannot go into the bin stays. It needs one line at the start of `main`, and without it nothing can be chosen. Nobody is asked unless the caller chooses it.
 
 ## 5.7.0
 

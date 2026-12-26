@@ -30,6 +30,8 @@ Options:
                         nothing is ever deleted for good instead
       --home-trash      Linux, BSD: into the bin of the home folder, also from
                         another drive; from there it is copied
+      --elevate         Windows: where a file needs administrator rights, have
+                        Windows ask for them, once for all files
       --yes             with --purge: do not ask
       --json            answer in JSON
   -h, --help            this help
@@ -59,6 +61,8 @@ struct Request {
     force: bool,
     #[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
     home_trash: bool,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    elevate: bool,
     yes: bool,
     json: bool,
     /// Paths, or for the list words.
@@ -67,7 +71,8 @@ struct Request {
 
 fn parse(mut arguments: Parser) -> Result<Request, String> {
     let mut command = None;
-    let (mut recursive, mut force, mut home_trash, mut yes, mut json) = (false, false, false, false, false);
+    let (mut recursive, mut force, mut home_trash, mut elevate) = (false, false, false, false);
+    let (mut yes, mut json) = (false, false);
     let mut operands = Vec::new();
     while let Some(argument) = arguments.next().map_err(|error| text::clean(&error.to_string()))? {
         let chosen = match argument {
@@ -92,6 +97,10 @@ fn parse(mut arguments: Parser) -> Result<Request, String> {
                 home_trash = true;
                 continue;
             }
+            Long("elevate") => {
+                elevate = true;
+                continue;
+            }
             Long("yes") => {
                 yes = true;
                 continue;
@@ -104,15 +113,18 @@ fn parse(mut arguments: Parser) -> Result<Request, String> {
         };
         // Who asks for help gets it, whatever else stands there.
         if matches!(chosen, Command::Help | Command::Version) {
-            return Ok(Request { command: chosen, force, home_trash, yes, json, operands });
+            return Ok(Request { command: chosen, force, home_trash, elevate, yes, json, operands });
         }
         if command.replace(chosen).is_some_and(|before| before != chosen) {
             return Err("--list, --restore and --purge do not go together".into());
         }
     }
     let command = command.unwrap_or(Command::Trash);
-    if (recursive || force || home_trash) && command != Command::Trash {
-        return Err("-r, -f and --home-trash are only for putting something into the bin".into());
+    if (recursive || force || home_trash || elevate) && command != Command::Trash {
+        return Err("-r, -f, --home-trash and --elevate are only for putting something into the bin".into());
+    }
+    if elevate && cfg!(not(windows)) {
+        return Err("--elevate is only for Windows: elsewhere there is sudo".into());
     }
     if home_trash && cfg!(any(windows, target_os = "macos")) {
         return Err("--home-trash is only for Linux and BSD: here every drive has its own bin".into());
@@ -124,10 +136,15 @@ fn parse(mut arguments: Parser) -> Result<Request, String> {
     if operands.is_empty() && command != Command::List && !force {
         return Err("no path is given".into());
     }
-    Ok(Request { command, force, home_trash, yes, json, operands })
+    Ok(Request { command, force, home_trash, elevate, yes, json, operands })
 }
 
 fn main() -> ExitCode {
+    // Before anything else: in a second start with administrator rights nothing after it runs.
+    #[cfg(windows)]
+    let elevation = trash2::Elevation::at_start();
+    #[cfg(not(windows))]
+    let elevation = ();
     let request = match parse(Parser::from_env()) {
         Ok(request) => request,
         Err(error) => {
@@ -139,7 +156,7 @@ fn main() -> ExitCode {
         Command::Help => (HELP.to_owned(), true),
         Command::Version => (concat!("trash2 ", env!("CARGO_PKG_VERSION"), "\n").to_owned(), true),
         Command::List => list(&request),
-        _ => change(&request),
+        _ => change(&request, elevation),
     };
     match io::stdout().write_all(answer.as_bytes()).and_then(|()| io::stdout().flush()) {
         Ok(()) => {}
@@ -180,13 +197,13 @@ pub struct Outcome {
     pub error: Option<String>,
 }
 
-fn change(request: &Request) -> (String, bool) {
+fn change(request: &Request, elevation: bin::Elevation) -> (String, bool) {
     let paths: Vec<_> = request.operands.iter().map(PathBuf::from).collect();
     let (done, outcomes) = match request.command {
         Command::Restore => ("restored", bin::restore(paths)),
         Command::Purge => ("deleted for good", bin::purge(paths, request.yes)),
         // Like rm, it says nothing of what went well.
-        _ => ("", bin::trash(paths, request)),
+        _ => ("", bin::trash(paths, request, elevation)),
     };
     let all_well = outcomes.iter().all(|outcome| outcome.error.is_none());
     if request.json {
