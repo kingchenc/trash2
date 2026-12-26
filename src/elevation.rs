@@ -275,12 +275,22 @@ fn is_want_of_rights(code: HRESULT) -> bool {
 /// answers.
 pub fn retry(full_paths: &[PathBuf], answers: &mut [Trashed]) {
     let refused = |answer: &Trashed| matches!(answer, Err(Error::Os { code, .. }) if is_want_of_rights(HRESULT(*code)));
-    if !answers.iter().any(refused) || has_rights() {
+    if !answers.iter().any(refused) {
+        return;
+    }
+    let has_rights = has_rights();
+    // With the rights already, a second start could do no more.
+    if matches!(has_rights, Ok(true)) {
         return;
     }
     let mut tasks = Vec::new();
     for (path, answer) in full_paths.iter().zip(answers.iter_mut()).filter(|(_, answer)| refused(answer)) {
-        match Task::new(path) {
+        // Not known is no reason to ask: the question may be for nothing.
+        let task = match has_rights {
+            Ok(_) => Task::new(path),
+            Err(_) => Err("Windows does not say whether this program has them"),
+        };
+        match task {
             Ok(task) => tasks.push((task, answer)),
             Err(why) => amend(answer, &format!("administrator rights cannot be asked for: {why}")),
         }
@@ -356,16 +366,18 @@ fn token(kind: TOKEN_INFORMATION_CLASS) -> Result<Vec<u64>> {
         let handle = HANDLE(token.as_raw_handle());
         let mut length = 0;
         let _ = GetTokenInformation(handle, kind, None, 0, &mut length);
+        // There may be more room than that, but the length has to be the one it said: some
+        // questions are refused with any other.
         let mut information = vec![0u64; (length as usize).div_ceil(8).max(1)];
-        let size = (information.len() * 8) as u32;
-        GetTokenInformation(handle, kind, Some(information.as_mut_ptr().cast()), size, &mut length)?;
+        GetTokenInformation(handle, kind, Some(information.as_mut_ptr().cast()), length, &mut length)?;
         Ok(information)
     }
 }
 
-fn has_rights() -> bool {
+/// Whether this process has the rights of an administrator. An error is not a no.
+fn has_rights() -> Result<bool> {
     // SAFETY: That is what the system gives for this question.
-    token(TokenElevation).is_ok_and(|token| unsafe { *token.as_ptr().cast::<TOKEN_ELEVATION>() }.TokenIsElevated != 0)
+    token(TokenElevation).map(|token| unsafe { *token.as_ptr().cast::<TOKEN_ELEVATION>() }.TokenIsElevated != 0)
 }
 
 /// The account of this process, as `S-1-5-21-...`.
@@ -398,9 +410,15 @@ fn can_ask() -> std::result::Result<(), Unasked> {
             return Err(Unasked { code: None, why });
         }
         let kind = token(TokenElevationType).map(|token| *token.as_ptr().cast::<TOKEN_ELEVATION_TYPE>());
-        // An administrator who works without the rights. Everybody else would give another account.
-        if !kind.is_ok_and(|kind| kind == TokenElevationTypeLimited) {
-            return Err(Unasked { code: None, why: ANOTHER_ACCOUNT });
+        match kind {
+            // An administrator who works without the rights. Everybody else would give another account.
+            Ok(kind) if kind == TokenElevationTypeLimited => {}
+            Ok(_) => return Err(Unasked { code: None, why: ANOTHER_ACCOUNT }),
+            Err(_) => {
+                let why = "administrator rights are not asked for, as Windows does not say of which account they \
+                           would be";
+                return Err(Unasked { code: None, why });
+            }
         }
     }
     Ok(())
@@ -955,6 +973,24 @@ mod tests {
         assert!(place.trashed().is_empty());
     }
 
+    /// Each question that is asked is answered, and in agreement with the others.
+    #[test]
+    fn windows_says_what_this_process_is() {
+        let has_rights = has_rights().unwrap();
+        // SAFETY: That is what the system gives for this question.
+        let kind = token(TokenElevationType).map(|token| unsafe { *token.as_ptr().cast::<TOKEN_ELEVATION_TYPE>() });
+        let kind = kind.unwrap();
+        assert!(!(has_rights && kind == TokenElevationTypeLimited), "with the rights and without them");
+        assert!(has_rights || kind != TokenElevationTypeFull, "without the rights and with them");
+        // What a program of Windows says: the high level or that of the system goes with the rights.
+        let output = Command::new("whoami.exe").args(["/groups", "/fo", "csv"]).output().unwrap();
+        let groups = String::from_utf8_lossy(&output.stdout);
+        let is_high = ["S-1-16-12288", "S-1-16-16384"].iter().any(|level| groups.contains(level));
+        assert!(groups.contains("S-1-16-"), "{output:?}");
+        assert_eq!(is_high, has_rights, "{groups}");
+        assert!(account().unwrap().starts_with("S-1-"));
+    }
+
     /// The same program with the same account, but without the rights of an administrator.
     fn run_without_rights(program: &Path, arguments: &str) -> u32 {
         let program = to_wide_path(program);
@@ -995,7 +1031,7 @@ mod tests {
     #[test]
     #[serial]
     fn with_the_rights_a_file_of_an_administrator_is_moved() {
-        if !has_rights() {
+        if !has_rights().unwrap() {
             eprintln!("skipped: the tests do not run as administrator");
             return;
         }
