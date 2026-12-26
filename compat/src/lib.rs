@@ -91,6 +91,24 @@ pub fn os_limited() {
     let _: fn() -> Result<std::collections::HashSet<PathBuf>, Error> = os_limited::trash_folders;
 }
 
+/// Calls that leave it to the function to say what the items are: a wider signature would not
+/// do that any more.
+#[cfg(any(windows, all(unix, not(target_os = "macos"), feature = "freedesktop")))]
+pub fn inferred(items: Vec<TrashItem>) -> Done {
+    use trash::os_limited::{purge_all, restore_all};
+
+    restore_all(vec![])?;
+    restore_all([])?;
+    restore_all(Vec::new())?;
+    restore_all(None)?;
+    restore_all(std::iter::empty())?;
+    restore_all(items.iter().take(1).cloned())?;
+    restore_all(items.iter().map(|item| item.to_owned()).collect::<Vec<_>>())?;
+    purge_all(&items)?;
+    purge_all(items.iter().filter(|item| item.name == "name"))?;
+    purge_all(items)
+}
+
 #[cfg(target_os = "macos")]
 pub fn macos() {
     use trash::macos::{DeleteMethod, PlatformTrashContext, TrashContextExtMacos};

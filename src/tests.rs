@@ -338,6 +338,45 @@ mod os_limited {
         assert!(path.symlink_metadata().is_err(), "nothing may pass for the restored item");
     }
 
+    /// The caller keeps the items, and those in an error are good for the next try.
+    #[test]
+    #[serial]
+    fn restore_and_purge_take_references() {
+        init_logging();
+        let place = Place::new();
+        let paths = ["a", "b", "c"].map(|name| place.file(name));
+        trash2::delete_all(&paths).unwrap();
+        let mut items = place.trashed();
+        items.sort_by_key(trash2::TrashItem::original_path);
+
+        // A twin, and then a file in the way of the second.
+        match trash2::os_limited::restore_all_by_ref([&items[0], &items[1], &items[0]]) {
+            Err(trash2::Error::RestoreTwins { path, items: twins }) => {
+                assert_eq!((path, twins.len()), (paths[0].clone(), 3));
+            }
+            other => panic!("expected twins, got {other:?}"),
+        }
+        place.file("b");
+        let remaining = match trash2::os_limited::restore_all_by_ref(&items) {
+            Err(trash2::Error::RestoreCollision { path, remaining_items }) => {
+                assert_eq!(path, paths[1]);
+                assert!(remaining_items.contains(&items[1]) && remaining_items.contains(&items[2]));
+                remaining_items
+            }
+            other => panic!("expected a collision, got {other:?}"),
+        };
+        std::fs::remove_file(&paths[1]).unwrap();
+        trash2::os_limited::restore_all_by_ref(&remaining).unwrap();
+        assert!(paths.iter().all(|path| path.is_file()));
+        assert!(place.trashed().is_empty());
+
+        trash2::delete_all(&paths).unwrap();
+        let items = place.trashed();
+        trash2::os_limited::purge_all(items.iter().filter(|item| item.name != "c")).unwrap();
+        trash2::os_limited::purge_all(items.into_iter().filter(|item| item.name == "c")).unwrap();
+        assert!(place.trashed().is_empty());
+    }
+
     #[test]
     #[serial]
     fn is_empty_matches_list() {

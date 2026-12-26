@@ -536,11 +536,7 @@ pub mod os_limited {
     //! This module provides functionality which is only supported on Windows and
     //! Linux or other Freedesktop Trash compliant environment.
 
-    use std::{
-        borrow::Borrow,
-        collections::HashSet,
-        hash::{Hash, Hasher},
-    };
+    use std::{borrow::Borrow, collections::HashSet};
 
     use super::{platform, Error, TrashItem, TrashItemMetadata};
 
@@ -726,26 +722,54 @@ pub mod os_limited {
     where
         I: IntoIterator<Item = TrashItem>,
     {
+        restore(items.into_iter().collect(), |item| item)
+    }
+
+    /// Restores items like [`restore_all`], and leaves them to the caller.
+    ///
+    /// Items are only copied for an error that holds them. This is a function of its own because
+    /// calls of [`restore_all`] such as `restore_all(vec![])` would not say any more what the
+    /// items are, if it took both. [`purge_all`] takes both.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use std::fs::File;
+    /// use trash2::{delete_all, os_limited::{list, restore_all_by_ref}};
+    /// # #[allow(dead_code)] mod place { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/place/mod.rs")); }
+    /// # let place = place::Place::enter();
+    ///
+    /// let folder = std::env::current_dir().unwrap();
+    /// File::create_new("letter.txt").unwrap();
+    /// File::create_new("notes.txt").unwrap();
+    /// delete_all(["letter.txt", "notes.txt"]).unwrap();
+    ///
+    /// let items = list().unwrap();
+    /// let from_here = |item: &&trash2::TrashItem| item.original_parent == folder;
+    /// restore_all_by_ref(items.iter().filter(from_here)).unwrap();
+    /// for item in items.iter().filter(from_here) {
+    ///     println!("{:?} is back", item.name);
+    /// }
+    /// # assert!(folder.join("letter.txt").exists() && folder.join("notes.txt").exists());
+    /// ```
+    pub fn restore_all_by_ref<'a, I>(items: I) -> Result<(), Error>
+    where
+        I: IntoIterator<Item = &'a TrashItem>,
+    {
+        restore(items.into_iter().collect(), TrashItem::clone)
+    }
+
+    /// `own` makes an item the error's own.
+    fn restore<T: Borrow<TrashItem>>(items: Vec<T>, own: fn(T) -> TrashItem) -> Result<(), Error> {
         // Check for twins here cause that's pretty platform independent.
-        struct ItemWrapper<'a>(&'a TrashItem);
-        impl PartialEq for ItemWrapper<'_> {
-            fn eq(&self, other: &Self) -> bool {
-                self.0.original_path() == other.0.original_path()
-            }
-        }
-        impl Eq for ItemWrapper<'_> {}
-        impl Hash for ItemWrapper<'_> {
-            fn hash<H: Hasher>(&self, state: &mut H) {
-                self.0.original_path().hash(state);
-            }
-        }
-        let items = items.into_iter().collect::<Vec<_>>();
-        let mut item_set = HashSet::with_capacity(items.len());
+        let mut paths = HashSet::with_capacity(items.len());
         for item in items.iter() {
-            if !item_set.insert(ItemWrapper(item)) {
-                return Err(Error::RestoreTwins { path: item.original_path(), items });
+            let path = item.borrow().original_path();
+            if paths.contains(&path) {
+                return Err(Error::RestoreTwins { path, items: items.into_iter().map(own).collect() });
             }
+            paths.insert(path);
         }
-        platform::restore_all(items)
+        platform::restore_all(items, own)
     }
 }

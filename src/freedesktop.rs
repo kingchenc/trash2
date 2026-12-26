@@ -435,15 +435,13 @@ fn restorable_file_in_trash_from_info_file(info_file: impl AsRef<std::ffi::OsStr
     trash_folder.join("files").join(name_in_trash)
 }
 
-pub fn restore_all<I>(items: I) -> Result<(), Error>
-where
-    I: IntoIterator<Item = TrashItem>,
-{
+pub fn restore_all<T: Borrow<TrashItem>>(items: Vec<T>, own: fn(T) -> TrashItem) -> Result<(), Error> {
     // Simply read the items' original location from the infofile and attemp to move the items there
     // and delete the infofile if the move operation was sucessful.
 
     let mut iter = items.into_iter();
-    while let Some(item) = iter.next() {
+    while let Some(owned_or_not) = iter.next() {
+        let item: &TrashItem = owned_or_not.borrow();
         // The "in-trash" filename must be parsed from the trashinfo filename
         // which is the filename in the `id` field.
         let info_file = &item.id;
@@ -480,7 +478,7 @@ where
             }
         }
         if collision {
-            let remaining: Vec<_> = std::iter::once(item).chain(iter).collect();
+            let remaining: Vec<_> = std::iter::once(owned_or_not).chain(iter).map(own).collect();
             return Err(Error::RestoreCollision { path: original_path, remaining_items: remaining });
         }
         let restored = match rename_across_mounts(&file, &original_path) {

@@ -385,30 +385,25 @@ where
     }
 }
 
-pub fn restore_all<I>(items: I) -> Result<(), Error>
-where
-    I: IntoIterator<Item = TrashItem>,
-{
-    let items: Vec<_> = items.into_iter().collect();
-
+pub fn restore_all<T: Borrow<TrashItem>>(items: Vec<T>, own: fn(T) -> TrashItem) -> Result<(), Error> {
     // If a place is taken already, nothing is restored at all. A link that leads nowhere takes it too.
     for item in items.iter() {
-        let path = item.original_path();
+        let path = item.borrow().original_path();
         if path.symlink_metadata().is_ok() {
-            return Err(Error::RestoreCollision { path, remaining_items: items });
+            return Err(Error::RestoreCollision { path, remaining_items: items.into_iter().map(own).collect() });
         }
     }
     ensure_com_initialized()?;
     // All are looked up before the first is moved: one that has left the bin fails the call with nothing restored.
-    let shell_items = items.iter().map(|item| shell_item(&item.id)).collect::<Result<Vec<_>, _>>()?;
+    let shell_items = items.iter().map(|item| shell_item(&item.borrow().id)).collect::<Result<Vec<_>, _>>()?;
     let mut rest = items.into_iter().zip(shell_items);
     while let Some((item, shell_item)) = rest.next() {
-        if let Err(error) = restore(&item, &shell_item) {
-            let path = item.original_path();
+        if let Err(error) = restore(item.borrow(), &shell_item) {
+            let path = item.borrow().original_path();
             // The place was free a moment ago. Another program can have taken it, or an item before
             // this one whose name differs only in case.
             if is_collision(error.code()) {
-                let remaining_items = std::iter::once(item).chain(rest.map(|(item, _)| item)).collect();
+                let remaining_items = std::iter::once(item).chain(rest.map(|(item, _)| item)).map(own).collect();
                 return Err(Error::RestoreCollision { path, remaining_items });
             }
             return Err(Error::Os { code: error.code().0, description: describe_item_failure(&path, error.code()) });
