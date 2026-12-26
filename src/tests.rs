@@ -1,25 +1,8 @@
-mod utils {
+#[allow(dead_code, clippy::new_without_default)]
+#[path = "../tests/place/mod.rs"]
+mod place;
 
-    use std::sync::atomic::{AtomicI32, Ordering};
-
-    use once_cell::sync::Lazy;
-
-    // WARNING Expecting that `cargo test` won't be invoked on the same computer more than once within
-    // a single millisecond
-    static INSTANCE_ID: Lazy<i64> = Lazy::new(|| jiff::Timestamp::now().as_millisecond());
-    static ID_OFFSET: AtomicI32 = AtomicI32::new(0);
-
-    pub fn get_unique_name() -> String {
-        let id = ID_OFFSET.fetch_add(1, Ordering::SeqCst);
-        format!("trash-test-{}-{}", *INSTANCE_ID, id)
-    }
-
-    pub fn init_logging() {
-        let _ = env_logger::builder().is_test(true).try_init();
-    }
-}
-
-pub use utils::{get_unique_name, init_logging};
+pub use place::{get_unique_name, init_logging, Place};
 
 #[test]
 fn delete_all_rejects_terminal_parent_component_before_moving_anything() {
@@ -43,22 +26,48 @@ fn delete_all_rejects_terminal_parent_component_before_moving_anything() {
     all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android"), feature = "freedesktop")
 ))]
 mod os_limited {
-    use super::{get_unique_name, init_logging};
+    use super::{get_unique_name, init_logging, Place};
     use serial_test::serial;
     use std::collections::{hash_map::Entry, HashMap};
     use std::ffi::OsString;
-    use std::fs::File;
+    use std::path::PathBuf;
 
     #[cfg(all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android")))]
     use std::{ffi::OsStr, os::unix::ffi::OsStringExt};
 
-    use crate as trash2;
+    /// What a test deleted leaves the trash with its place, also when the test fails, and
+    /// something of the same name from elsewhere stays there.
+    #[test]
+    #[serial]
+    fn a_place_takes_its_own_out_of_the_trash_and_nothing_else() {
+        init_logging();
+        let other = Place::new();
+        let name = get_unique_name();
+        trash2::delete(other.file(&name)).unwrap();
+
+        let deleted = std::thread::scope(|scope| {
+            let failing = scope.spawn(|| {
+                let place = Place::new();
+                let path = place.file(&name);
+                trash2::delete(&path).unwrap();
+                assert_eq!(place.trashed().len(), 1);
+                std::panic::resume_unwind(Box::new(path));
+            });
+            *failing.join().unwrap_err().downcast::<PathBuf>().unwrap()
+        });
+
+        let left = trash2::os_limited::list().unwrap();
+        assert!(!left.iter().any(|item| item.original_path() == deleted), "{deleted:?} is still in the trash");
+        assert!(!deleted.parent().unwrap().exists());
+        assert_eq!(other.trashed().len(), 1);
+    }
 
     #[test]
     #[serial]
     fn list() {
         const MAX_SECONDS_DIFFERENCE: i64 = 10;
         init_logging();
+        let place = Place::new();
 
         let actual_unix_deletion_time = jiff::Timestamp::now().as_second();
         let file_name_prefix = get_unique_name();
@@ -66,26 +75,20 @@ mod os_limited {
         let files_per_batch: usize = 3;
         let names: Vec<OsString> = (0..files_per_batch).map(|i| format!("{}#{}", file_name_prefix, i).into()).collect();
         for _ in 0..batches {
-            for path in names.iter() {
-                File::create_new(path).unwrap();
-            }
-            trash2::delete_all(&names).unwrap();
+            let paths: Vec<_> = names.iter().map(|name| place.file(name)).collect();
+            trash2::delete_all(&paths).unwrap();
         }
-        let items = trash2::os_limited::list().unwrap();
-        let items: HashMap<_, Vec<_>> = items
-            .into_iter()
-            .filter(|x| x.name.as_encoded_bytes().starts_with(file_name_prefix.as_bytes()))
-            .fold(HashMap::new(), |mut map, x| {
-                match map.entry(x.name.clone()) {
-                    Entry::Occupied(mut entry) => {
-                        entry.get_mut().push(x);
-                    }
-                    Entry::Vacant(entry) => {
-                        entry.insert(vec![x]);
-                    }
+        let items: HashMap<_, Vec<_>> = place.trashed().into_iter().fold(HashMap::new(), |mut map, x| {
+            match map.entry(x.name.clone()) {
+                Entry::Occupied(mut entry) => {
+                    entry.get_mut().push(x);
                 }
-                map
-            });
+                Entry::Vacant(entry) => {
+                    entry.insert(vec![x]);
+                }
+            }
+            map
+        });
         for name in names {
             match items.get(&name) {
                 Some(items) => {
@@ -107,26 +110,28 @@ mod os_limited {
             }
         }
 
-        // Let's try to purge all the items we just created but ignore any errors
-        // as this test should succeed as long as `list` works properly.
-        let _ = trash2::os_limited::purge_all(items.values().flatten());
+        // Purging takes references as well.
+        trash2::os_limited::purge_all(items.values().flatten()).unwrap();
+        assert!(place.trashed().is_empty());
     }
 
     #[cfg(all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android")))]
     #[test]
     #[serial]
     fn list_invalid_utf8() {
+        let place = Place::new();
         let mut name = OsStr::new(&get_unique_name()).to_os_string().into_encoded_bytes();
         name.push(168);
         let name = OsString::from_vec(name);
-        File::create_new(&name).unwrap();
+        let path = place.file(&name);
 
         // Delete, list, and remove file with an invalid UTF8 name
         // Listing items is already exhaustively checked above, so this test is mainly concerned
         // with checking that listing non-Unicode names does not panic
-        trash2::delete(&name).unwrap();
+        trash2::delete(&path).unwrap();
         let item = trash2::os_limited::list().unwrap().into_iter().find(|item| item.name == name).unwrap();
-        let _ = trash2::os_limited::purge_all([item]);
+        assert_eq!(item.original_path(), path);
+        trash2::os_limited::purge_all([item]).unwrap();
     }
 
     #[test]
@@ -145,72 +150,40 @@ mod os_limited {
     #[serial]
     fn purge() {
         init_logging();
+        let place = Place::new();
         let file_name_prefix = get_unique_name();
         let batches: usize = 2;
         let files_per_batch: usize = 3;
         let names: Vec<_> = (0..files_per_batch).map(|i| format!("{}#{}", file_name_prefix, i)).collect();
         for _ in 0..batches {
-            for path in names.iter() {
-                File::create_new(path).unwrap();
-            }
-            trash2::delete_all(&names).unwrap();
+            let paths: Vec<_> = names.iter().map(|name| place.file(name)).collect();
+            trash2::delete_all(&paths).unwrap();
         }
 
-        // Collect it because we need the exact number of items gathered.
-        let targets: Vec<_> = trash2::os_limited::list()
-            .unwrap()
-            .into_iter()
-            .filter(|x| x.name.as_encoded_bytes().starts_with(file_name_prefix.as_bytes()))
-            .collect();
+        let targets = place.trashed();
         assert_eq!(targets.len(), batches * files_per_batch);
         trash2::os_limited::purge_all(targets).unwrap();
-        let remaining = trash2::os_limited::list()
-            .unwrap()
-            .into_iter()
-            .filter(|x| x.name.as_encoded_bytes().starts_with(file_name_prefix.as_bytes()))
-            .count();
-        assert_eq!(remaining, 0);
+        assert_eq!(place.trashed().len(), 0);
     }
 
     #[test]
     #[serial]
     fn restore() {
         init_logging();
+        let place = Place::new();
         let file_name_prefix = get_unique_name();
         let file_count: usize = 3;
-        let names: Vec<_> = (0..file_count).map(|i| format!("{}#{}", file_name_prefix, i)).collect();
-        for path in names.iter() {
-            File::create_new(path).unwrap();
-        }
-        trash2::delete_all(&names).unwrap();
+        let paths: Vec<_> = (0..file_count).map(|i| place.file(format!("{}#{}", file_name_prefix, i))).collect();
+        trash2::delete_all(&paths).unwrap();
 
-        // Collect it because we need the exact number of items gathered.
-        let targets: Vec<_> = trash2::os_limited::list()
-            .unwrap()
-            .into_iter()
-            .filter(|x| x.name.as_encoded_bytes().starts_with(file_name_prefix.as_bytes()))
-            .collect();
+        let targets = place.trashed();
         assert_eq!(targets.len(), file_count);
         trash2::os_limited::restore_all(targets).unwrap();
-        let remaining = trash2::os_limited::list()
-            .unwrap()
-            .into_iter()
-            .filter(|x| x.name.as_encoded_bytes().starts_with(file_name_prefix.as_bytes()))
-            .count();
-        assert_eq!(remaining, 0);
+        assert_eq!(place.trashed().len(), 0);
 
         // They are not in the trash anymore but they should be at their original location
-        let mut missing = Vec::new();
-        for path in names.iter() {
-            if !std::path::Path::new(&path).is_file() {
-                missing.push(path);
-            }
-        }
-        for path in names.iter() {
-            std::fs::remove_file(path).ok();
-        }
-
-        assert_eq!(missing, Vec::<&String>::new());
+        let missing: Vec<_> = paths.iter().filter(|path| !path.is_file()).collect();
+        assert_eq!(missing, Vec::<&PathBuf>::new());
     }
 
     /// The name of a listed item is its file name, extension included, and
@@ -223,119 +196,75 @@ mod os_limited {
     #[serial]
     fn list_and_restore_keep_the_extension() {
         init_logging();
+        let place = Place::new();
         let file_name_prefix = get_unique_name();
         let names: Vec<String> = ["txt", "png", "html"].iter().map(|ext| format!("{file_name_prefix}.{ext}")).collect();
-        for path in names.iter() {
-            File::create_new(path).unwrap();
-        }
-        trash2::delete_all(&names).unwrap();
+        let paths: Vec<_> = names.iter().map(|name| place.file(name)).collect();
+        trash2::delete_all(&paths).unwrap();
 
-        let targets: Vec<_> = trash2::os_limited::list()
-            .unwrap()
-            .into_iter()
-            .filter(|x| x.name.as_encoded_bytes().starts_with(file_name_prefix.as_bytes()))
-            .collect();
+        let targets = place.trashed();
         let mut listed: Vec<OsString> = targets.iter().map(|item| item.name.clone()).collect();
         listed.sort();
         let mut expected: Vec<OsString> = names.iter().map(OsString::from).collect();
         expected.sort();
-        if listed != expected {
-            // Three files that differ only in their extension would also be
-            // taken for twins of one original, and the restore refused.
-            let _ = trash2::os_limited::purge_all(targets);
-            panic!("listed names {listed:?}, expected {expected:?}");
-        }
+        // Three files that differ only in their extension would also be
+        // taken for twins of one original, and the restore refused.
+        assert_eq!(listed, expected);
 
         trash2::os_limited::restore_all(targets).unwrap();
-        let mut missing = Vec::new();
-        for path in names.iter() {
-            if !std::path::Path::new(&path).is_file() {
-                missing.push(path.clone());
-            }
-            std::fs::remove_file(path).ok();
-        }
-        assert_eq!(missing, Vec::<String>::new());
+        let missing: Vec<_> = paths.iter().filter(|path| !path.is_file()).collect();
+        assert_eq!(missing, Vec::<&PathBuf>::new());
     }
 
     #[test]
     #[serial]
     fn restore_collision() {
         init_logging();
+        let place = Place::new();
         let file_name_prefix = get_unique_name();
         let file_count: usize = 3;
         let collision_remaining = file_count - 1;
         let names: Vec<_> = (0..file_count).map(|i| format!("{}#{}", file_name_prefix, i)).collect();
-        for path in names.iter() {
-            File::create_new(path).unwrap();
+        let paths: Vec<_> = names.iter().map(|name| place.file(name)).collect();
+        trash2::delete_all(&paths).unwrap();
+        for name in names.iter().skip(file_count - collision_remaining) {
+            place.file(name);
         }
-        trash2::delete_all(&names).unwrap();
-        for path in names.iter().skip(file_count - collision_remaining) {
-            File::create_new(path).unwrap();
-        }
-        let mut targets: Vec<_> = trash2::os_limited::list()
-            .unwrap()
-            .into_iter()
-            .filter(|x| x.name.as_encoded_bytes().starts_with(file_name_prefix.as_bytes()))
-            .collect();
+        let mut targets = place.trashed();
         targets.sort_by(|a, b| a.name.cmp(&b.name));
         assert_eq!(targets.len(), file_count);
         let remaining_count = match trash2::os_limited::restore_all(targets) {
             Err(trash2::Error::RestoreCollision { remaining_items, .. }) => {
-                let contains = |v: &Vec<trash2::TrashItem>, name: &String| {
-                    for curr in v.iter() {
-                        if curr.name.as_encoded_bytes() == name.as_bytes() {
-                            return true;
-                        }
-                    }
-                    false
-                };
                 // Are all items that got restored reside in the folder?
-                for path in names.iter().filter(|filename| !contains(&remaining_items, filename)) {
-                    assert!(File::open(path).is_ok());
+                for path in &paths {
+                    if !remaining_items.iter().any(|item| item.original_path() == *path) {
+                        assert!(path.is_file());
+                    }
                 }
                 remaining_items.len()
             }
-            _ => {
-                for path in names.iter() {
-                    std::fs::remove_file(path).ok();
-                }
-                panic!("restore_all was expected to return `trash2::ErrorKind::RestoreCollision` but did not.");
-            }
+            other => panic!("restore_all was expected to return `Error::RestoreCollision`, not {other:?}"),
         };
-        let remaining = trash2::os_limited::list()
-            .unwrap()
-            .into_iter()
-            .filter(|x| x.name.as_encoded_bytes().starts_with(file_name_prefix.as_bytes()))
-            .collect::<Vec<_>>();
+        let remaining = place.trashed();
         assert_eq!(remaining.len(), remaining_count);
         trash2::os_limited::purge_all(remaining).unwrap();
-        for path in names.iter() {
-            // This will obviously fail on the items that both didn't collide and weren't restored.
-            std::fs::remove_file(path).ok();
-        }
     }
 
     #[test]
     #[serial]
     fn restore_twins() {
         init_logging();
+        let place = Place::new();
         let file_name_prefix = get_unique_name();
         let file_count: usize = 4;
         let names: Vec<_> = (0..file_count).map(|i| format!("{}#{}", file_name_prefix, i)).collect();
-        for path in names.iter() {
-            File::create_new(path).unwrap();
-        }
-        trash2::delete_all(&names).unwrap();
+        let paths: Vec<_> = names.iter().map(|name| place.file(name)).collect();
+        trash2::delete_all(&paths).unwrap();
 
         let twin_name = &names[1];
-        File::create_new(twin_name).unwrap();
-        trash2::delete(twin_name).unwrap();
+        trash2::delete(place.file(twin_name)).unwrap();
 
-        let mut targets: Vec<_> = trash2::os_limited::list()
-            .unwrap()
-            .into_iter()
-            .filter(|x| x.name.as_encoded_bytes().starts_with(file_name_prefix.as_bytes()))
-            .collect();
+        let mut targets = place.trashed();
         targets.sort_by(|a, b| a.name.cmp(&b.name));
         assert_eq!(targets.len(), file_count + 1); // plus one for one of the twins
         match trash2::os_limited::restore_all(targets) {
@@ -343,7 +272,7 @@ mod os_limited {
                 assert_eq!(path.file_name().unwrap().to_str().unwrap(), twin_name);
                 trash2::os_limited::purge_all(items).unwrap();
             }
-            _ => panic!("restore_all was expected to return `trash2::ErrorKind::RestoreTwins` but did not."),
+            other => panic!("restore_all was expected to return `Error::RestoreTwins`, not {other:?}"),
         }
     }
 

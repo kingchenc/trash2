@@ -144,10 +144,9 @@ mod tests {
     use serial_test::serial;
     use std::fs::{self, File};
     use std::os::unix::fs::{symlink, PermissionsExt};
-    use std::path::Path;
     use std::process::Command;
 
-    use crate::tests::{get_unique_name, init_logging};
+    use crate::tests::{get_unique_name, init_logging, Place};
     use crate::{delete, delete_all};
 
     use super::open_leaf_for_portal;
@@ -163,12 +162,11 @@ mod tests {
     fn trash_single_file() {
         init_logging();
 
-        let name = get_unique_name();
+        let place = Place::new();
+        let path = place.file(get_unique_name());
+        delete(&path).unwrap();
 
-        File::create_new(&name).unwrap();
-        delete(&name).unwrap();
-
-        assert!(!Path::new(&name).exists());
+        assert!(!path.exists());
     }
 
     #[test]
@@ -176,15 +174,13 @@ mod tests {
     fn trash_multiple_files() {
         init_logging();
 
-        let names: Vec<_> = (0..3).map(|i| format!("{}-{}", get_unique_name(), i)).collect();
-        for name in &names {
-            File::create_new(name).unwrap();
-        }
+        let place = Place::new();
+        let paths: Vec<_> = (0..3).map(|i| place.file(format!("{}-{}", get_unique_name(), i))).collect();
 
-        delete_all(&names).unwrap();
+        delete_all(&paths).unwrap();
 
-        for name in &names {
-            assert!(!Path::new(name).exists(), "{} should have been trashed", name);
+        for path in &paths {
+            assert!(!path.exists(), "{path:?} should have been trashed");
         }
     }
 
@@ -193,13 +189,12 @@ mod tests {
     fn trash_directory() {
         init_logging();
 
-        let name = get_unique_name();
+        let place = Place::new();
+        let path = place.folder(get_unique_name());
+        File::create_new(path.join("inner-file")).unwrap();
+        delete(&path).unwrap();
 
-        fs::create_dir(&name).unwrap();
-        File::create_new(format!("{}/inner-file", name)).unwrap();
-        delete(&name).unwrap();
-
-        assert!(!Path::new(&name).exists());
+        assert!(!path.exists());
     }
 
     #[test]
@@ -208,7 +203,7 @@ mod tests {
         init_logging();
 
         // Keep the fixture on the same filesystem as the other portal tests.
-        let temp = tempfile::tempdir_in(".").unwrap();
+        let temp = Place::new();
         let ancestor = temp.path().join("searchable");
         let parent = ancestor.join("writable");
         fs::create_dir_all(&parent).unwrap();
@@ -257,8 +252,8 @@ mod tests {
     fn trash_fails_when_file_not_writable() {
         init_logging();
 
-        let name = get_unique_name();
-        File::create_new(&name).unwrap();
+        let place = Place::new();
+        let name = place.file(get_unique_name());
         fs::set_permissions(&name, fs::Permissions::from_mode(0o444)).unwrap();
 
         let result = delete(&name);
@@ -268,9 +263,7 @@ mod tests {
         fs::set_permissions(&name, fs::Permissions::from_mode(0o644)).unwrap();
 
         assert!(result.is_err(), "trashing a read-only-opened file should fail, not silently succeed");
-        assert!(Path::new(&name).exists(), "the file should be left in place when trashing fails");
-
-        fs::remove_file(&name).unwrap();
+        assert!(name.exists(), "the file should be left in place when trashing fails");
     }
 
     #[test]
@@ -278,8 +271,8 @@ mod tests {
     fn trash_fails_when_symlink() {
         init_logging();
 
-        let (name, name2) = (get_unique_name(), get_unique_name());
-        File::create_new(&name).unwrap();
+        let place = Place::new();
+        let (name, name2) = (place.file(get_unique_name()), place.join(get_unique_name()));
         symlink(&name, &name2).unwrap();
 
         let result = delete(&name2);
@@ -289,9 +282,6 @@ mod tests {
             result.unwrap_err().to_string().contains("symlinks"),
             "trashing a symlink should return an unsupported error"
         );
-
-        fs::remove_file(&name).unwrap();
-        fs::remove_file(&name2).unwrap();
     }
 
     #[test]
@@ -304,18 +294,17 @@ mod tests {
             return;
         }
 
-        let via_gio = get_unique_name();
-        let via_crate = format!("{}-crate", via_gio);
+        let place = Place::new();
+        let name = get_unique_name();
+        let via_gio = place.file(&name);
+        let via_crate = place.file(format!("{name}-crate"));
 
-        File::create_new(&via_gio).unwrap();
-        File::create_new(&via_crate).unwrap();
-
-        let gio_status = Command::new("gio").args(["trash", &via_gio]).status().unwrap();
+        let gio_status = Command::new("gio").arg("trash").arg(&via_gio).status().unwrap();
         assert!(gio_status.success(), "`gio trash` itself failed; not a crate issue");
 
         delete(&via_crate).unwrap();
 
-        assert!(!Path::new(&via_gio).exists());
-        assert!(!Path::new(&via_crate).exists());
+        assert!(!via_gio.exists());
+        assert!(!via_crate.exists());
     }
 }

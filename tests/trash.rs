@@ -1,32 +1,15 @@
-use std::fs::{create_dir, File};
+use std::fs::File;
 #[cfg(windows)]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use log::trace;
 
 use serial_test::serial;
 use trash2::{delete, delete_all};
 
-mod util {
-    use std::sync::atomic::{AtomicI32, Ordering};
-
-    use once_cell::sync::Lazy;
-
-    // WARNING Expecting that `cargo test` won't be invoked on the same computer more than once within
-    // a single millisecond
-    static INSTANCE_ID: Lazy<i64> = Lazy::new(|| jiff::Timestamp::now().as_millisecond());
-    static ID_OFFSET: AtomicI32 = AtomicI32::new(0);
-    pub fn get_unique_name() -> String {
-        let id = ID_OFFSET.fetch_add(1, Ordering::SeqCst);
-        format!("trash-test-{}-{}", *INSTANCE_ID, id)
-    }
-
-    pub fn init_logging() {
-        let _ = env_logger::builder().is_test(true).try_init();
-    }
-}
-pub use util::{get_unique_name, init_logging};
+#[allow(dead_code, clippy::new_without_default)]
+mod place;
+use place::{get_unique_name, init_logging, Place};
 
 #[test]
 #[serial]
@@ -34,8 +17,8 @@ fn test_delete_file() {
     init_logging();
     trace!("Started test_delete_file");
 
-    let path = get_unique_name();
-    File::create_new(&path).unwrap();
+    let place = Place::new();
+    let path = place.file(get_unique_name());
 
     delete(&path).unwrap();
     assert!(File::open(&path).is_err());
@@ -48,8 +31,8 @@ fn test_delete_folder() {
     init_logging();
     trace!("Started test_delete_folder");
 
-    let path = PathBuf::from(get_unique_name());
-    create_dir(&path).unwrap();
+    let place = Place::new();
+    let path = place.folder(get_unique_name());
     File::create_new(path.join("file_in_folder")).unwrap();
 
     assert!(path.exists());
@@ -65,10 +48,8 @@ fn test_delete_all() {
     trace!("Started test_delete_all");
     let count: usize = 3;
 
-    let paths: Vec<_> = (0..count).map(|i| format!("test_file_to_delete_{i}")).collect();
-    for path in paths.iter() {
-        File::create_new(path).unwrap();
-    }
+    let place = Place::new();
+    let paths: Vec<_> = (0..count).map(|i| place.file(format!("test_file_to_delete_{i}"))).collect();
 
     delete_all(&paths).unwrap();
     for path in paths.iter() {
@@ -81,12 +62,11 @@ fn test_delete_all() {
 mod unix {
     use log::trace;
     use std::{
-        fs::{create_dir, remove_dir_all, remove_file, File},
+        fs::{create_dir, File},
         os::unix::fs::symlink,
-        path::Path,
     };
 
-    use super::{get_unique_name, init_logging};
+    use super::{get_unique_name, init_logging, Place};
     use crate::delete;
     // use crate::init_logging;
 
@@ -99,17 +79,16 @@ mod unix {
     fn test_delete_symlink() {
         init_logging();
         trace!("Started test_delete_symlink");
-        let target_path = get_unique_name();
-        File::create_new(&target_path).unwrap();
+        let place = Place::new();
+        let target_path = place.file(get_unique_name());
 
-        let link_path = "test_link_to_delete";
-        symlink(&target_path, link_path).unwrap();
+        let link_path = place.join("test_link_to_delete");
+        symlink(&target_path, &link_path).unwrap();
+        place.note(&link_path);
 
-        delete(link_path).unwrap();
-        assert!(File::open(link_path).is_err());
+        delete(&link_path).unwrap();
+        assert!(!link_path.is_symlink());
         assert!(File::open(&target_path).is_ok());
-        // Cleanup
-        remove_file(&target_path).unwrap();
         trace!("Finished test_delete_symlink");
     }
 
@@ -122,20 +101,18 @@ mod unix {
     fn test_delete_symlink_in_folder() {
         init_logging();
         trace!("Started test_delete_symlink_in_folder");
-        let target_path = "test_link_target_for_delete_from_folder";
-        File::create_new(target_path).unwrap();
+        let place = Place::new();
+        let target_path = place.file("test_link_target_for_delete_from_folder");
 
-        let folder = Path::new("test_parent_folder_for_link_to_delete");
-        create_dir(folder).unwrap();
+        let folder = place.join("test_parent_folder_for_link_to_delete");
+        create_dir(&folder).unwrap();
         let link_path = folder.join("test_link_to_delete_from_folder");
-        symlink(target_path, &link_path).unwrap();
+        symlink(&target_path, &link_path).unwrap();
+        place.note(&link_path);
 
         delete(&link_path).unwrap();
-        assert!(File::open(link_path).is_err());
-        assert!(File::open(target_path).is_ok());
-        // Cleanup
-        remove_file(target_path).unwrap();
-        remove_dir_all(folder).unwrap();
+        assert!(!link_path.is_symlink());
+        assert!(File::open(&target_path).is_ok());
         trace!("Finished test_delete_symlink_in_folder");
     }
 }
@@ -143,11 +120,12 @@ mod unix {
 #[test]
 #[serial]
 fn create_remove_single_file() {
-    // Let's create and remove a single file
+    // Let's create and remove a single file, named from the current folder
+    let place = Place::new();
     let name = get_unique_name();
-    File::create_new(&name).unwrap();
-    trash2::delete(&name).unwrap();
-    assert!(File::open(&name).is_err());
+    let path = place.file(&name);
+    trash2::delete(place.relative(&name)).unwrap();
+    assert!(File::open(path).is_err());
 }
 
 #[cfg(all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android")))]
@@ -156,36 +134,38 @@ fn create_remove_single_file() {
 fn create_remove_single_file_invalid_utf8() {
     use std::ffi::OsStr;
     let name = unsafe { OsStr::from_encoded_bytes_unchecked(&[168]) };
-    File::create_new(name).unwrap();
-    trash2::delete(name).unwrap();
+    let place = Place::new();
+    trash2::delete(place.file(name)).unwrap();
 }
 
 #[test]
 fn recursive_file_deletion() {
-    let parent_dir = tempfile::tempdir_in(".").unwrap();
-    let dir1 = parent_dir.path().join("dir1");
-    let dir2 = parent_dir.path().join("dir2");
+    let place = Place::new();
+    let parent_dir = place.folder(get_unique_name());
+    let dir1 = parent_dir.join("dir1");
+    let dir2 = parent_dir.join("dir2");
     std::fs::create_dir_all(&dir1).unwrap();
     std::fs::create_dir_all(&dir2).unwrap();
     File::create_new(dir1.join("same-name")).unwrap();
     File::create_new(dir2.join("same-name")).unwrap();
 
-    trash2::delete(parent_dir.path()).unwrap();
-    assert!(!parent_dir.path().exists());
+    trash2::delete(&parent_dir).unwrap();
+    assert!(!parent_dir.exists());
 }
 
 #[test]
 fn recursive_file_with_content_deletion() {
-    let parent_dir = tempfile::tempdir_in(".").unwrap();
-    let dir1 = parent_dir.path().join("dir1");
-    let dir2 = parent_dir.path().join("dir2");
+    let place = Place::new();
+    let parent_dir = place.folder(get_unique_name());
+    let dir1 = parent_dir.join("dir1");
+    let dir2 = parent_dir.join("dir2");
     std::fs::create_dir_all(&dir1).unwrap();
     std::fs::create_dir_all(&dir2).unwrap();
     File::create_new(dir1.join("same-name")).unwrap();
     std::fs::write(dir2.join("same-name"), b"some content").unwrap();
 
-    trash2::delete(parent_dir.path()).unwrap();
-    assert!(!parent_dir.path().exists());
+    trash2::delete(&parent_dir).unwrap();
+    assert!(!parent_dir.exists());
 }
 
 /// A file the shell refuses to recycle comes back as `Error::Os` carrying the
@@ -203,8 +183,8 @@ fn delete_reports_why_an_item_was_refused() {
     };
 
     init_logging();
-    let dir = PathBuf::from(get_unique_name());
-    create_dir(&dir).unwrap();
+    let place = Place::new();
+    let dir = place.folder(get_unique_name());
     let file = dir.join("locked.txt");
     File::create_new(&file).unwrap();
 
@@ -218,9 +198,12 @@ fn delete_reports_why_an_item_was_refused() {
 
     let result = delete(&file);
 
-    icacls(&file, &["/remove:d", EVERYONE]);
+    let kept = file.exists();
+    if kept {
+        icacls(&file, &["/remove:d", EVERYONE]);
+    }
     icacls(&dir, &["/remove:d", EVERYONE]);
-    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(kept, "the file is gone: {result:?}, in the trash: {:?}", place.trashed());
 
     match result {
         Err(trash2::Error::Os { code, description }) => {
@@ -281,7 +264,7 @@ fn delete_all_keeps_an_item_too_large_for_the_recycle_bin() {
     const FIXTURE_SIZE: u64 = 1 << 40;
 
     init_logging();
-    let dir = tempfile::tempdir_in(".").unwrap();
+    let dir = Place::new();
     let before = dir.path().join(get_unique_name());
     let too_large = dir.path().join("too-large.bin");
     let after = dir.path().join(get_unique_name());
@@ -345,24 +328,19 @@ fn delete_keeps_an_item_on_a_network_share() {
     use windows::{core::HRESULT, Win32::UI::Shell::COPYENGINE_E_RECYCLE_BIN_NOT_FOUND};
 
     init_logging();
+    let place = Place::new();
     let name = get_unique_name();
-    File::create_new(&name).unwrap();
-    let local = std::env::current_dir().unwrap().join(&name);
+    let local = place.file(&name);
     let (drive, rest) = local.to_str().unwrap().split_once(":\\").expect("the tests run on a drive");
     let shared = PathBuf::from(format!(r"\\localhost\{drive}$\{rest}"));
     if !shared.exists() {
-        std::fs::remove_file(&name).unwrap();
         eprintln!("skipped: {shared:?} cannot be reached; administrative shares need an elevated process");
         return;
     }
 
     let result = delete(&shared);
 
-    let kept = Path::new(&name).exists();
-    if kept {
-        std::fs::remove_file(&name).unwrap();
-    }
-    assert!(kept, "the file was deleted: {result:?}");
+    assert!(local.exists(), "the file was deleted: {result:?}");
     match result {
         Err(trash2::Error::Os { code, description }) => {
             assert_eq!(HRESULT(code), COPYENGINE_E_RECYCLE_BIN_NOT_FOUND, "unexpected code: {description}");

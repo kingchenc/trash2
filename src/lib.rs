@@ -45,6 +45,10 @@ use log::trace;
 #[cfg(test)]
 pub mod tests;
 
+// The tests share a file with those outside of the library, which call it by its name.
+#[cfg(test)]
+extern crate self as trash2;
+
 #[cfg(target_os = "windows")]
 #[path = "windows.rs"]
 mod platform;
@@ -113,7 +117,10 @@ impl TrashContext {
     /// ```
     /// use std::fs::File;
     /// use trash2::delete;
+    /// # #[allow(dead_code)] mod place { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/place/mod.rs")); }
+    /// # let place = place::Place::enter();
     /// File::create_new("delete_me").unwrap();
+    /// # place.note("delete_me");
     /// trash2::delete("delete_me").unwrap();
     /// assert!(File::open("delete_me").is_err());
     /// ```
@@ -132,8 +139,12 @@ impl TrashContext {
     /// ```
     /// use std::fs::File;
     /// use trash2::delete_all;
+    /// # #[allow(dead_code)] mod place { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/place/mod.rs")); }
+    /// # let place = place::Place::enter();
     /// File::create_new("delete_me_1").unwrap();
     /// File::create_new("delete_me_2").unwrap();
+    /// # place.note("delete_me_1");
+    /// # place.note("delete_me_2");
     /// delete_all(&["delete_me_1", "delete_me_2"]).unwrap();
     /// assert!(File::open("delete_me_1").is_err());
     /// assert!(File::open("delete_me_2").is_err());
@@ -502,6 +513,8 @@ pub mod os_limited {
     /// use std::fs::File;
     /// use trash2::{delete, os_limited::{list, metadata, purge_all}};
     ///
+    /// # #[allow(dead_code)] mod place { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/place/mod.rs")); }
+    /// # let place = place::Place::enter();
     /// let filename = "trash-metadata-example";
     /// File::create_new(filename).unwrap();
     /// delete(filename).unwrap();
@@ -526,6 +539,8 @@ pub mod os_limited {
     /// use std::fs::File;
     /// use trash2::{delete, os_limited::{list, purge_all}};
     ///
+    /// # #[allow(dead_code)] mod place { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/place/mod.rs")); }
+    /// # let place = place::Place::enter();
     /// let filename = "trash-purge_all-example-ownership";
     /// File::create_new(filename).unwrap();
     /// delete(filename).unwrap();
@@ -542,6 +557,8 @@ pub mod os_limited {
     /// use std::fs::File;
     /// use trash2::{delete, os_limited::{list, purge_all}};
     ///
+    /// # #[allow(dead_code)] mod place { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/place/mod.rs")); }
+    /// # let place = place::Place::enter();
     /// let filename = "trash-purge_all-example-reference";
     /// File::create_new(filename).unwrap();
     /// delete(filename).unwrap();
@@ -578,13 +595,15 @@ pub mod os_limited {
     /// Basic usage:
     ///
     /// ```
+    /// use std::fs::File;
     /// use trash2::{delete, os_limited::{list, restore_all}};
     ///
-    /// let file = tempfile::Builder::new().prefix("trash-restore-example-")
-    ///     .tempfile_in(".").unwrap().into_temp_path();
-    /// let name = file.file_name().unwrap();
+    /// # #[allow(dead_code)] mod place { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/place/mod.rs")); }
+    /// # let place = place::Place::enter();
+    /// let file = std::env::current_dir().unwrap().join("trash-restore-example");
+    /// File::create_new(&file).unwrap();
     /// delete(&file).unwrap();
-    /// let item = list().unwrap().into_iter().find(|item| item.name == name).unwrap();
+    /// let item = list().unwrap().into_iter().find(|item| item.original_path() == file).unwrap();
     /// restore_all([item]).unwrap();
     /// assert!(file.exists());
     /// ```

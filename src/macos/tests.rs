@@ -2,7 +2,7 @@ use crate::{
     macos::{
         file_manager_url, file_url_from_bytes, finder_script, url_preserves_path, DeleteMethod, TrashContextExtMacos,
     },
-    tests::{get_unique_name, init_logging},
+    tests::{get_unique_name, init_logging, Place},
     Error, TrashContext,
 };
 use serial_test::serial;
@@ -22,8 +22,8 @@ fn test_delete_with_finder_quoted_paths() {
     let mut path2 = PathBuf::from(get_unique_name());
     path1.set_extension(r#"a"b,"#);
     path2.set_extension(r#"x80=%80 slash=\ pc=% quote=" comma=,"#);
-    File::create_new(&path1).unwrap();
-    File::create_new(&path2).unwrap();
+    let place = Place::new();
+    let (path1, path2) = (place.file(path1), place.file(path2));
     trash_ctx.delete_all([&path1, &path2]).unwrap();
     assert!(!path1.exists());
     assert!(!path2.exists());
@@ -36,8 +36,8 @@ fn test_delete_with_ns_file_manager() {
     let mut trash_ctx = TrashContext::default();
     trash_ctx.set_delete_method(DeleteMethod::NsFileManager);
 
-    let path = get_unique_name();
-    File::create_new(&path).unwrap();
+    let place = Place::new();
+    let path = place.file(get_unique_name());
     trash_ctx.delete(&path).unwrap();
     assert!(File::open(&path).is_err());
 }

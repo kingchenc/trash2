@@ -916,7 +916,7 @@ mod tests {
         canonicalize_paths, delete, delete_all,
         os_limited::{list, purge_all, restore_all},
         platform::encode_uri_path,
-        tests::get_unique_name,
+        tests::{get_unique_name, Place},
         Error,
     };
 
@@ -1167,40 +1167,35 @@ mod tests {
     #[serial]
     fn test_list() {
         crate::tests::init_logging();
+        let place = Place::new();
 
         let file_name_prefix = get_unique_name();
         let batches: usize = 2;
         let files_per_batch: usize = 3;
         let names: Vec<OsString> = (0..files_per_batch).map(|i| format!("{}#{}", file_name_prefix, i).into()).collect();
         for _ in 0..batches {
-            for path in &names {
-                File::create_new(path).unwrap();
-            }
+            let paths: Vec<_> = names.iter().map(|name| place.file(name)).collect();
             // eprintln!("Deleting {:?}", names);
-            let result = delete_all_using_system_program(&names);
+            let result = delete_all_using_system_program(&paths);
             if let Err(SystemTrashError::NoTrashProgram) = &result {
                 // For example may be the case on build systems that don't have a destop environment
                 warn!("No system default trashing utility was found, using this crate's implementation");
-                delete_all(&names).unwrap();
+                delete_all(&paths).unwrap();
             } else {
                 result.unwrap();
             }
         }
-        let items = list().unwrap();
-        let items: HashMap<_, Vec<_>> = items
-            .into_iter()
-            .filter(|x| x.name.as_encoded_bytes().starts_with(file_name_prefix.as_bytes()))
-            .fold(HashMap::new(), |mut map, x| {
-                match map.entry(x.name.clone()) {
-                    Entry::Occupied(mut entry) => {
-                        entry.get_mut().push(x);
-                    }
-                    Entry::Vacant(entry) => {
-                        entry.insert(vec![x]);
-                    }
+        let items: HashMap<_, Vec<_>> = place.trashed().into_iter().fold(HashMap::new(), |mut map, x| {
+            match map.entry(x.name.clone()) {
+                Entry::Occupied(mut entry) => {
+                    entry.get_mut().push(x);
                 }
-                map
-            });
+                Entry::Vacant(entry) => {
+                    entry.insert(vec![x]);
+                }
+            }
+            map
+        });
         for name in names {
             match items.get(&name) {
                 Some(items) => assert_eq!(items.len(), batches),
@@ -1208,9 +1203,7 @@ mod tests {
             }
         }
 
-        // Let's try to purge all the items we just created but ignore any errors
-        // as this test should succeed as long as `list` works properly.
-        let _ = purge_all(items.into_values().flatten());
+        purge_all(items.into_values().flatten()).unwrap();
     }
 
     #[test]
@@ -1243,15 +1236,13 @@ mod tests {
     #[serial]
     fn test_broken_symlinks() {
         crate::tests::init_logging();
+        let place = Place::new();
 
         let file_name_prefix = get_unique_name();
-        let file_count = 2;
-        let names: Vec<OsString> = (0..file_count).map(|i| format!("{}#{}", file_name_prefix, i).into()).collect();
-        let symlink_names: Vec<OsString> = names.iter().map(|name| format!("{:?}-symlink", name).into()).collect();
-
         // Test file symbolic link and directory symbolic link
-        File::create_new(&names[0]).unwrap();
-        std::fs::create_dir(&names[1]).unwrap();
+        let names = [place.file(format!("{file_name_prefix}#0")), place.folder(format!("{file_name_prefix}#1"))];
+        let symlink_names: Vec<_> =
+            (0..names.len()).map(|i| place.join(format!("{file_name_prefix}#{i}-symlink"))).collect();
 
         for (i, (name, symlink)) in names.iter().zip(&symlink_names).enumerate() {
             // Create symbolic link
@@ -1267,7 +1258,7 @@ mod tests {
             // Delete and Restore it without errors
             delete(symlink).unwrap();
             let items = list().unwrap();
-            let item = items.into_iter().find(|it| it.name == *symlink).unwrap();
+            let item = items.into_iter().find(|it| it.original_path() == *symlink).unwrap();
             restore_all([item.clone()]).expect("The broken symbolic link should be restored successfully.");
 
             // Delete and Purge it without errors

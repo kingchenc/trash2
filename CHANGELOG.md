@@ -18,6 +18,11 @@ trash = { package = "trash2", version = "5.5" }
 
 - The crate is called `trash2`, its library too.
 
+### Fixed
+
+- `cargo test` leaves nothing behind, neither in the trash nor in the folder of the crate, also when a test fails
+  ([trash-rs#66](https://github.com/Byron/trash-rs/issues/66)).
+
 # Changelog of `trash`, up to 5.4.2
 
 What follows is the changelog of the [`trash`](https://github.com/Byron/trash-rs) crate, as it was.
