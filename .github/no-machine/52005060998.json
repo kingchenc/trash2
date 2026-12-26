@@ -1,0 +1,107 @@
+{
+  "run": {
+    "id": 52005060998,
+    "name": "CI",
+    "event": "pull_request",
+    "head_branch": "first-release",
+    "workflow_id": 469553376,
+    "run_attempt": 1,
+    "status": "completed",
+    "conclusion": "failure"
+  },
+  "jobs": {
+    "total_count": 15,
+    "jobs": [
+      {
+        "name": "containers",
+        "status": "completed",
+        "conclusion": "success",
+        "runner_name": "GitHub Actions 1000014566"
+      },
+      {
+        "name": "NetBSD (build)",
+        "status": "completed",
+        "conclusion": "success",
+        "runner_name": "GitHub Actions 1000014567"
+      },
+      {
+        "name": "package (crates.io, dry run)",
+        "status": "completed",
+        "conclusion": "success",
+        "runner_name": "GitHub Actions 1000014568"
+      },
+      {
+        "name": "cargo-deny (dependencies)",
+        "status": "completed",
+        "conclusion": "success",
+        "runner_name": "GitHub Actions 1000014571"
+      },
+      {
+        "name": "Flatpak",
+        "status": "completed",
+        "conclusion": "success",
+        "runner_name": "GitHub Actions 1000014569"
+      },
+      {
+        "name": "portal",
+        "status": "completed",
+        "conclusion": "success",
+        "runner_name": "GitHub Actions 1000014575"
+      },
+      {
+        "name": "lowest Rust • windows-latest",
+        "status": "completed",
+        "conclusion": "success",
+        "runner_name": "GitHub Actions 1000014576"
+      },
+      {
+        "name": "test • ubuntu-latest",
+        "status": "completed",
+        "conclusion": "success",
+        "runner_name": "GitHub Actions 1000014578"
+      },
+      {
+        "name": "interface of trash 5.4.2",
+        "status": "completed",
+        "conclusion": "success",
+        "runner_name": "GitHub Actions 1000014572"
+      },
+      {
+        "name": "bind mounts",
+        "status": "completed",
+        "conclusion": "success",
+        "runner_name": "GitHub Actions 1000014574"
+      },
+      {
+        "name": "lowest Rust • macos-latest",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "runner_name": ""
+      },
+      {
+        "name": "test • macos-latest",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "runner_name": ""
+      },
+      {
+        "name": "lowest Rust • ubuntu-latest",
+        "status": "completed",
+        "conclusion": "success",
+        "runner_name": "GitHub Actions 1000014573"
+      },
+      {
+        "name": "test • windows-latest",
+        "status": "completed",
+        "conclusion": "success",
+        "runner_name": "GitHub Actions 1000014577"
+      },
+      {
+        "name": "all checks",
+        "status": "completed",
+        "conclusion": "failure",
+        "runner_name": "GitHub Actions 1000014692"
+      }
+    ]
+  }
+}

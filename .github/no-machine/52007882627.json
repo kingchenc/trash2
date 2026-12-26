@@ -1,0 +1,107 @@
+{
+  "run": {
+    "id": 52007882627,
+    "name": "CI",
+    "event": "push",
+    "head_branch": "main",
+    "workflow_id": 469553376,
+    "run_attempt": 1,
+    "status": "completed",
+    "conclusion": "failure"
+  },
+  "jobs": {
+    "total_count": 15,
+    "jobs": [
+      {
+        "name": "bind mounts",
+        "status": "completed",
+        "conclusion": "success",
+        "runner_name": "GitHub Actions 1000014728"
+      },
+      {
+        "name": "NetBSD (build)",
+        "status": "completed",
+        "conclusion": "success",
+        "runner_name": "GitHub Actions 1000014731"
+      },
+      {
+        "name": "test • ubuntu-latest",
+        "status": "completed",
+        "conclusion": "success",
+        "runner_name": "GitHub Actions 1000014732"
+      },
+      {
+        "name": "lowest Rust • ubuntu-latest",
+        "status": "completed",
+        "conclusion": "success",
+        "runner_name": "GitHub Actions 1000014733"
+      },
+      {
+        "name": "test • windows-latest",
+        "status": "completed",
+        "conclusion": "success",
+        "runner_name": "GitHub Actions 1000014735"
+      },
+      {
+        "name": "lowest Rust • macos-latest",
+        "status": "completed",
+        "conclusion": "success",
+        "runner_name": "GitHub Actions 1000014788"
+      },
+      {
+        "name": "lowest Rust • windows-latest",
+        "status": "completed",
+        "conclusion": "success",
+        "runner_name": "GitHub Actions 1000014737"
+      },
+      {
+        "name": "interface of trash 5.4.2",
+        "status": "completed",
+        "conclusion": "success",
+        "runner_name": "GitHub Actions 1000014734"
+      },
+      {
+        "name": "cargo-deny (dependencies)",
+        "status": "completed",
+        "conclusion": "success",
+        "runner_name": "GitHub Actions 1000014741"
+      },
+      {
+        "name": "containers",
+        "status": "completed",
+        "conclusion": "success",
+        "runner_name": "GitHub Actions 1000014730"
+      },
+      {
+        "name": "Flatpak",
+        "status": "completed",
+        "conclusion": "success",
+        "runner_name": "GitHub Actions 1000014736"
+      },
+      {
+        "name": "test • macos-latest",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "runner_name": ""
+      },
+      {
+        "name": "portal",
+        "status": "completed",
+        "conclusion": "success",
+        "runner_name": "GitHub Actions 1000014738"
+      },
+      {
+        "name": "package (crates.io, dry run)",
+        "status": "completed",
+        "conclusion": "success",
+        "runner_name": "GitHub Actions 1000014739"
+      },
+      {
+        "name": "all checks",
+        "status": "completed",
+        "conclusion": "failure",
+        "runner_name": "GitHub Actions 1000014794"
+      }
+    ]
+  }
+}
