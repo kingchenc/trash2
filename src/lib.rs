@@ -84,6 +84,9 @@ pub mod macos;
 #[cfg(target_os = "macos")]
 use macos as platform;
 
+// With the portal it holds its connection, so each use of the constant makes a new one. It is
+// public and stays as it is; whoever wants to keep the connection makes a `TrashContext`.
+#[allow(clippy::declare_interior_mutable_const)]
 pub const DEFAULT_TRASH_CTX: TrashContext = TrashContext::new();
 
 /// A collection of preferences for trash operations.
@@ -151,7 +154,8 @@ impl TrashContext {
 ///
 /// See: [`TrashContext::delete`](TrashContext::delete)
 pub fn delete<T: AsRef<Path>>(path: T) -> Result<(), Error> {
-    DEFAULT_TRASH_CTX.delete(path)
+    let context = DEFAULT_TRASH_CTX;
+    context.delete(path)
 }
 
 /// Convenience method for `DEFAULT_TRASH_CTX.delete_all()`.
@@ -162,7 +166,8 @@ where
     I: IntoIterator<Item = T>,
     T: AsRef<Path>,
 {
-    DEFAULT_TRASH_CTX.delete_all(paths)
+    let context = DEFAULT_TRASH_CTX;
+    context.delete_all(paths)
 }
 
 /// Provides information about an error.

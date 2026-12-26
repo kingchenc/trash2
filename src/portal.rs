@@ -126,7 +126,7 @@ fn open_leaf_for_portal(dir: &OwnedFd, name: &OsStr, path: &Path, before: &Stat)
     // check that the thing being trashed hasn't been swapped
     let after = fstat(&fd)?;
     if (after.st_dev, after.st_ino) != (before.st_dev, before.st_ino) {
-        return Err(io::Error::new(io::ErrorKind::Other, "file changed while opening"));
+        return Err(io::Error::other("file changed while opening"));
     }
 
     if FileType::from_raw_mode(after.st_mode) == FileType::Directory {

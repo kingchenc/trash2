@@ -1,0 +1,259 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A new push to a request ends the run of the one before: nobody waits for that any
+# more. On main every commit is checked to its end.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The name git gives a first branch: where none is set, it asks for one at each checkout.
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+  # Without debug information the build cache is much smaller.
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+# Build caches: only main saves one, and every run reads it. What a request saved no other
+# run could read, and it would push main's out of the store.
+
+# Each job has a limit: without one a test that hangs holds the machine for six hours.
+jobs:
+  test:
+    name: test • ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, without_jiff: "coinit_apartmentthreaded,freedesktop" }
+          - { os: windows-latest, without_jiff: coinit_apartmentthreaded }
+          - { os: macos-latest, without_jiff: coinit_apartmentthreaded }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The newest Rust
+        run: rustup toolchain install stable --component clippy,rustfmt --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Format check
+        run: |
+          cargo fmt --all --check
+          cargo fmt --manifest-path compat/Cargo.toml --check
+      - name: Clippy
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo clippy --all-targets --no-default-features --features ${{ matrix.without_jiff }} -- -D warnings
+      - name: Test
+        run: bash .github/test.sh
+      - name: Test without jiff
+        run: bash .github/test.sh --no-default-features --features ${{ matrix.without_jiff }}
+      - name: Documentation
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --no-deps
+      - name: A program written for trash builds with it
+        run: bash .github/compat.sh
+
+  portal:
+    name: portal
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The newest Rust
+        run: rustup toolchain install stable --component clippy,rustfmt --no-self-update
+      - name: Install the portal
+        run: bash .github/linux.sh dbus xdg-desktop-portal libglib2.0-bin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Clippy
+        run: cargo clippy --all-targets --no-default-features --features portal -- -D warnings
+      - name: Test in a D-Bus session
+        run: dbus-run-session -- bash .github/test.sh --no-default-features --features portal
+      - name: A program written for trash builds with it
+        run: bash .github/compat.sh --no-default-features --features portal
+
+  # The program that goes into the containers is built here: this machine has the same
+  # Ubuntu as they have, or its C library would be too new for them.
+  containers:
+    name: containers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The newest Rust
+        run: rustup toolchain install stable --component clippy,rustfmt --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Mounts and links of all kinds
+        run: |
+          cargo build --example trash
+          cargo test --test freedesktop_tests -- --ignored
+
+  netbsd:
+    name: NetBSD (build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The newest Rust
+        run: rustup toolchain install stable --component clippy,rustfmt --no-self-update
+      # It takes the container image of its own version.
+      - name: Fetch cross
+        run: bash .github/tool.sh cross
+      - name: Build
+        run: cross build --target x86_64-unknown-netbsd
+      - name: Build without jiff
+        run: cross build --target x86_64-unknown-netbsd --no-default-features --features coinit_apartmentthreaded,freedesktop
+
+  flatpak:
+    name: Flatpak
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      APP_ID: org.example.trash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Flatpak and what it needs
+        run: |
+          bash .github/linux.sh flatpak flatpak-builder python3-aiohttp python3-tomlkit xdg-desktop-portal dbus
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          mv "tests/$APP_ID.yml" .
+      - name: Install the runtime and the SDK
+        env:
+          RUNTIME: "25.08"
+        run: |
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub \
+            "org.freedesktop.Platform//$RUNTIME" \
+            "org.freedesktop.Sdk//$RUNTIME" \
+            "org.freedesktop.Sdk.Extension.rust-stable//$RUNTIME"
+      - name: List the sources
+        env:
+          GENERATOR: https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/74697c75b630d7330e77250fc13cb5ea688d9479/cargo/flatpak-cargo-generator.py
+        run: |
+          curl -sSfL --retry 5 --retry-all-errors -o .generator.py "$GENERATOR"
+          echo "0a2db6be87d75910facef28ab46d4d6460802e8419ab850d0caa6a364d26b380  .generator.py" | sha256sum --check
+          cargo generate-lockfile
+          /usr/bin/python3 .generator.py Cargo.lock -o cargo-sources.json
+      - name: Build and install
+        run: |
+          flatpak-builder --user --install --force-clean --disable-rofiles-fuse \
+            --install-deps-from=flathub build-dir "$APP_ID.yml"
+      - name: Trash a file and a folder through the portal
+        run: |
+          mkdir -p ~/trash-test/remove-me-too
+          touch ~/trash-test/remove-me
+          dbus-run-session -- bash -euxc '
+            for name in remove-me remove-me-too; do
+              timeout 60 flatpak run "$APP_ID" delete "$HOME/trash-test/$name"
+              test ! -e "$HOME/trash-test/$name"
+            done
+          '
+
+  # The Rust the package says it needs (rust-version) is enough to build it.
+  lowest:
+    name: lowest Rust • ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build with it
+        shell: bash
+        env:
+          # Of each dependency the newest version that this Rust can build.
+          CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
+        run: |
+          rust=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].rust_version')
+          echo "Rust $rust"
+          rustup toolchain install "$rust" --profile minimal
+          cargo "+$rust" check
+          cargo "+$rust" check --no-default-features --features coinit_apartmentthreaded,freedesktop
+          if [ "$RUNNER_OS" = Linux ]; then cargo "+$rust" check --no-default-features --features portal; fi
+
+  interface:
+    name: interface of trash 5.4.2
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The newest Rust
+        run: rustup toolchain install stable --profile minimal --no-self-update --target x86_64-pc-windows-msvc,aarch64-apple-darwin
+      - name: Fetch cargo-semver-checks
+        run: bash .github/tool.sh cargo-semver-checks
+      - name: Nothing of it is gone or changed
+        run: |
+          bash .github/semver.sh --target x86_64-unknown-linux-gnu
+          bash .github/semver.sh --target x86_64-unknown-linux-gnu --only-explicit-features --features portal
+          bash .github/semver.sh --target x86_64-pc-windows-msvc
+          bash .github/semver.sh --target aarch64-apple-darwin
+
+  # What crates.io would be given, built from the package alone. Nothing is published here.
+  package:
+    name: package (crates.io, dry run)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The newest Rust
+        run: rustup toolchain install stable --component clippy,rustfmt --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Pack and build
+        run: |
+          cargo package --list
+          cargo package
+
+  # The one check a rule on main has to ask for: every job above ran and is green.
+  all:
+    name: all checks
+    needs: [test, portal, containers, netbsd, flatpak, lowest, interface, package]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Each one ran and is green
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$RESULTS"
+          jq -e 'all(.[]; .result == "success")' <<<"$RESULTS"

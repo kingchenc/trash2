@@ -891,6 +891,10 @@ fn deletion_timestamp(local: jiff::civil::DateTime, tz: &jiff::tz::TimeZone) -> 
     }
 }
 
+fn fs_error(path: impl Into<PathBuf>, source: std::io::Error) -> Error {
+    Error::FileSystem { path: path.into(), source }
+}
+
 #[cfg(test)]
 mod tests {
     use serial_test::serial;
@@ -1588,6 +1592,8 @@ mod tests {
     #[derive(Debug)]
     pub enum SystemTrashError {
         NoTrashProgram,
+        // Read by nothing but Debug, when a test fails.
+        #[allow(dead_code)]
         Other(Error),
     }
     impl fmt::Display for SystemTrashError {
@@ -1775,8 +1781,4 @@ mod tests {
 
         DesktopEnvironment::Other
     }
-}
-
-fn fs_error(path: impl Into<PathBuf>, source: std::io::Error) -> Error {
-    Error::FileSystem { path: path.into(), source }
 }

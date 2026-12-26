@@ -91,7 +91,11 @@ mod unix {
     // use crate::init_logging;
 
     #[test]
-    #[ignore = "permission denied in more recent macOS versions"]
+    #[cfg_attr(target_os = "macos", ignore = "permission denied in more recent macOS versions")]
+    #[cfg_attr(
+        all(feature = "portal", not(feature = "freedesktop")),
+        ignore = "the portal does not take symbolic links"
+    )]
     fn test_delete_symlink() {
         init_logging();
         trace!("Started test_delete_symlink");
@@ -110,7 +114,11 @@ mod unix {
     }
 
     #[test]
-    #[ignore = "permission denied in more recent macOS versions"]
+    #[cfg_attr(target_os = "macos", ignore = "permission denied in more recent macOS versions")]
+    #[cfg_attr(
+        all(feature = "portal", not(feature = "freedesktop")),
+        ignore = "the portal does not take symbolic links"
+    )]
     fn test_delete_symlink_in_folder() {
         init_logging();
         trace!("Started test_delete_symlink_in_folder");
