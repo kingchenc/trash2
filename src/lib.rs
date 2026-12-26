@@ -93,8 +93,8 @@ use macos as platform;
 #[allow(clippy::declare_interior_mutable_const)]
 pub const DEFAULT_TRASH_CTX: TrashContext = TrashContext::new();
 
-/// The examples of the README are run with those of the documentation. One of them lists and
-/// restores, which macOS and the portal cannot.
+/// The examples of the README are built with those of the documentation, tests/readme.rs runs the
+/// one that restores. That is what macOS and the portal cannot.
 #[cfg(all(
     doctest,
     any(

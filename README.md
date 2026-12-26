@@ -34,7 +34,7 @@ fn main() -> Result<(), trash2::Error> {
 
 And back again, on Windows and Linux:
 
-```rust
+```rust,no_run
 use trash2::os_limited::{list, restore_all};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
