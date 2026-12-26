@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 # Puts a finished program into the job's PATH, one that would take minutes to build:
 #
-#   tool.sh cargo-semver-checks | cross
+#   tool.sh cargo-deny | cargo-semver-checks | cross
 #
 # It is fetched from its own release and must have the checksum below. For a newer version
 # its lines are changed: the version, and what the release says of its files.
 set -euo pipefail
 
 case "$1 $RUNNER_OS $RUNNER_ARCH" in
+  "cargo-deny Linux X64")
+    from=EmbarkStudios/cargo-deny/releases/download/0.22.3
+    file=cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz
+    sum=f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c ;;
   "cargo-semver-checks Linux X64")
     from=obi1kenobi/cargo-semver-checks/releases/download/v0.52.0
     file=cargo-semver-checks-x86_64-unknown-linux-musl.tar.gz

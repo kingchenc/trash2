@@ -266,10 +266,23 @@ jobs:
       - name: The script knows what crates.io says
         run: bash .github/crates.test.sh
 
+  deny:
+    name: cargo-deny (dependencies)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch cargo-deny
+        run: bash .github/tool.sh cargo-deny
+      - name: Holes, licences and origins
+        run: cargo deny --all-features check
+
   # The one check a rule on main has to ask for: every job above ran and is green.
   all:
     name: all checks
-    needs: [test, portal, containers, mounts, netbsd, flatpak, lowest, interface, package]
+    needs: [test, portal, containers, mounts, netbsd, flatpak, lowest, interface, package, deny]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

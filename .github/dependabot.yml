@@ -1,0 +1,22 @@
+# Tells of newer versions once a month, in one request for each kind. The finished programs
+# in tool.sh it does not know.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      crates:
+        patterns: ["*"]
+    ignore:
+      # Its error type is part of ours: a new major version of it needs one of trash2.
+      - dependency-name: zbus
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
