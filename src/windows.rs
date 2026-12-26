@@ -223,7 +223,7 @@ impl TrashContext {
             let recycled = shell_item(path).and_then(|item| recycle(&item, &recycle_bin));
             let path = Path::new(path);
             match recycled {
-                Ok(recycled) => Ok(recycled.and_then(|recycled| recycled_item(&recycled, path))),
+                Ok(recycled) => Ok(recycled.and_then(|recycled| recycled_item(&recycled, &recycle_bin, path))),
                 Err(err) => Err(Error::Os { code: err.code().0, description: describe_item_failure(path, err.code()) }),
             }
         };
@@ -253,12 +253,23 @@ fn recycle(item: &IShellItem, recycle_bin: &IShellItem) -> windows::core::Result
     }
 }
 
-/// The item as `list` gives it, from what the Shell itself made of `path`. Where it does not tell
-/// a property, what is known of the path stands in; without an id there is no item.
-fn recycled_item(recycled: &IShellItem, path: &Path) -> Option<TrashItem> {
+/// An item by its id, as the Recycle Bin shows it. Only there it has a time of deletion: by its
+/// path alone it is a file like any other.
+fn item_in_bin(recycle_bin: &IShellItem, id: &OsStr) -> windows::core::Result<IShellItem2> {
+    let id = to_wide_path(id);
+    unsafe { SHCreateItemFromRelativeName(recycle_bin, PCWSTR(id.as_ptr()), None) }
+}
+
+/// The item as `list` gives it, from what the Shell itself made of `path`. If the bin does not
+/// tell its time, that of now stands in; without an id there is no item.
+fn recycled_item(recycled: &IShellItem, recycle_bin: &IShellItem, path: &Path) -> Option<TrashItem> {
     let id = unsafe { get_display_name(recycled, SIGDN_DESKTOPABSOLUTEPARSING) };
     let id = id.inspect_err(|err| warn!("The Shell does not name what it made of {path:?}: {err}")).ok()?;
-    let time_deleted = recycled.cast().map_err(Error::from).and_then(|item| unsafe { get_date_deleted_unix(&item) });
+    let time_deleted = item_in_bin(recycle_bin, &id).map_err(Error::from);
+    let time_deleted = time_deleted.and_then(|item| unsafe { get_date_deleted_unix(&item) });
+    if let Err(err) = &time_deleted {
+        warn!("The Recycle Bin does not tell when it got {id:?}: {err}");
+    }
     let now = || SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(-1, |since| since.as_secs() as i64);
     Some(TrashItem {
         id,

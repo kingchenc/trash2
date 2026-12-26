@@ -160,7 +160,7 @@ mod with_info {
             assert_eq!(listed.len(), 1);
             assert_eq!(item, listed[0], "they are the same by their id");
             assert_eq!((&item.name, &item.original_parent), (&listed[0].name, &listed[0].original_parent));
-            assert_eq!(item.time_deleted, listed[0].time_deleted);
+            assert_eq!(item.time_deleted, listed[0].time_deleted, "it is the time of the trash, not of our clock");
             assert_eq!(item.original_path(), *path);
             let size = if path == &file { TrashItemSize::Bytes(7) } else { TrashItemSize::Entries(1) };
             assert_eq!(metadata(&item).unwrap().size, size);
