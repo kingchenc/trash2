@@ -549,6 +549,10 @@ pub mod os_limited {
     //! can get its path there, and that is refused with an error. So is an item on a filesystem
     //! that does not note when a file came to its folder, as ExFAT and FAT. APFS and HFS+ do.
     //!
+    //! The two are told apart by the second in which they were trashed. So do not use an item again
+    //! that you have restored or purged: if another file of its name was trashed within the same
+    //! second, that one would be restored or purged.
+    //!
     //! There is no `list` and no `is_empty`: macOS has no function that tells a program where
     //! something in the trash was, and what Finder notes of it for itself is not complete. macOS can
     //! also refuse a program to touch the trash. Then the error says so, and the item stays there.

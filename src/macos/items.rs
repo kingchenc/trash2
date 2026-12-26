@@ -54,7 +54,8 @@ pub fn time_added(path: &Path) -> io::Result<Option<i64>> {
 }
 
 /// Where the item is. Its path alone does not say that: once the item has left the trash, another
-/// file of its name gets the same.
+/// file of its name gets the same. If that is trashed within the same second, the two items are
+/// alike in every field, and it passes for the old one.
 fn place_in_trash(item: &TrashItem) -> Result<&Path, Error> {
     let path = Path::new(&item.id);
     match time_added(path) {
