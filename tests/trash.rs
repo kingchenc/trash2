@@ -382,8 +382,6 @@ fn deletion_filetime_is_what_windows_says() {
     deletion_filetime(&item).unwrap_err();
 }
 
-/// The default quota and percentage-based policies are bounded by the volume
-/// size. Also account for an explicit per-volume MaxCapacity (in MiB).
 /// The bin notes of each item where it was. That goes with the item, and not before.
 #[cfg(windows)]
 #[test]
@@ -419,6 +417,8 @@ fn purge_takes_the_record_of_the_bin_along() {
     assert_eq!(are_there(), [false; 4]);
 }
 
+/// The default quota and percentage-based policies are bounded by the volume
+/// size. Also account for an explicit per-volume MaxCapacity (in MiB).
 #[cfg(windows)]
 fn recycle_bin_quota_upper_bound(path: &Path) -> Option<u64> {
     let output = std::process::Command::new("powershell.exe")
