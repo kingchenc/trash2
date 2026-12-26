@@ -168,6 +168,31 @@ fn recursive_file_with_content_deletion() {
     assert!(!parent_dir.exists());
 }
 
+/// An administrator's program can hold the right to pass over every access list. It counts only
+/// while it is switched on, which Git Bash does for all that it starts.
+#[cfg(windows)]
+fn switch_off_the_right_to_pass_over_access_lists() {
+    use windows::Win32::{
+        Foundation::{CloseHandle, HANDLE, LUID},
+        Security::{
+            AdjustTokenPrivileges, LookupPrivilegeValueW, LUID_AND_ATTRIBUTES, SE_BACKUP_NAME, SE_RESTORE_NAME,
+            TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_PRIVILEGES_ATTRIBUTES,
+        },
+        System::Threading::{GetCurrentProcess, OpenProcessToken},
+    };
+
+    let mut token = HANDLE::default();
+    unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &mut token) }.unwrap();
+    for name in [SE_BACKUP_NAME, SE_RESTORE_NAME] {
+        let mut luid = LUID::default();
+        unsafe { LookupPrivilegeValueW(None, name, &mut luid) }.unwrap();
+        let off = LUID_AND_ATTRIBUTES { Luid: luid, Attributes: TOKEN_PRIVILEGES_ATTRIBUTES(0) };
+        let privileges = TOKEN_PRIVILEGES { PrivilegeCount: 1, Privileges: [off] };
+        unsafe { AdjustTokenPrivileges(token, false, Some(&privileges), 0, None, None) }.unwrap();
+    }
+    unsafe { CloseHandle(token) }.unwrap();
+}
+
 /// A file the shell refuses to recycle comes back as `Error::Os` carrying the
 /// reason the shell gave for that item, and naming it — not as a bare "Some
 /// operations were aborted" (issue #96). No elevation needed: everyone,
@@ -196,6 +221,7 @@ fn delete_reports_why_an_item_was_refused() {
     icacls(&file, &["/deny", &format!("{EVERYONE}:(DE)")]);
     icacls(&dir, &["/deny", &format!("{EVERYONE}:(DC)")]);
 
+    switch_off_the_right_to_pass_over_access_lists();
     let result = delete(&file);
 
     let kept = file.exists();

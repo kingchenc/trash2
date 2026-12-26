@@ -89,6 +89,7 @@ windows = { version = "0.62", features = [
 
 [target.'cfg(windows)'.dev-dependencies]
 scopeguard = "1.2.0"
+windows = { version = "0.62", features = ["Win32_Security", "Win32_System_Threading"] }
 
 # workaround for https://github.com/cross-rs/cross/issues/1345
 [package.metadata.cross.target.x86_64-unknown-netbsd]
