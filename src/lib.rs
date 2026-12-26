@@ -93,6 +93,24 @@ use macos as platform;
 #[allow(clippy::declare_interior_mutable_const)]
 pub const DEFAULT_TRASH_CTX: TrashContext = TrashContext::new();
 
+/// The examples of the README are run with those of the documentation. One of them lists and
+/// restores, which macOS and the portal cannot.
+#[cfg(all(
+    doctest,
+    any(
+        target_os = "windows",
+        all(
+            unix,
+            not(target_os = "macos"),
+            not(target_os = "ios"),
+            not(target_os = "android"),
+            feature = "freedesktop"
+        )
+    )
+))]
+#[doc = include_str!("../README.md")]
+struct Readme;
+
 /// A collection of preferences for trash operations.
 #[derive(Clone, Default, Debug)]
 pub struct TrashContext {
