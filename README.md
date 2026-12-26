@@ -188,7 +188,7 @@ Every single change stands in the [changelog](https://github.com/kingchenc/trash
 | Restore, delete for good | ✅ | ✅ | ✅ |
 | List what is in it | ✅ | ✅ | ❌ |
 
-Apple gives programs no official way to look into the bin. So on macOS only what `delete_with_info` gave you can be restored and deleted for good.
+Apple gives programs no official way to look into the bin. So on macOS only what `delete_with_info` gave you can be restored and deleted for good, and only from drives with APFS or HFS+.
 
 <details>
 <summary><b>🪟 Windows</b></summary>

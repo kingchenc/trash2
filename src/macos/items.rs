@@ -1,7 +1,12 @@
 //! What can be done with an item that `delete_with_info` gave.
 //!
-//! macOS has no function for any of it, and tells nobody what lies in the trash and where it was.
-//! But the item is a file at a path we know, on the volume it always was on.
+//! macOS has no function for any of it, but the item is a file at a path we know, on the volume it
+//! always was on.
+//!
+//! There is no `list`. The old places stand in the `.DS_Store` of the trash, in a format that Apple
+//! does not document, and not all of them. As seen on macOS 26.7: `NSFileManager` writes its own at
+//! once. What Finder deleted was still missing after 20 seconds, and came with the next change.
+//! What was moved there by a rename never came, and what had left stayed.
 
 use std::{
     borrow::Borrow,

@@ -548,9 +548,9 @@ pub mod os_limited {
     //! can get its path there, and that is refused with an error. So is an item on a filesystem
     //! that does not note when a file came to its folder, as ExFAT and FAT. APFS and HFS+ do.
     //!
-    //! There is no `list` and no `is_empty`, because macOS tells no program where something in the
-    //! trash was. It can also refuse a program to touch the trash. Then the error says so, and the
-    //! item stays there.
+    //! There is no `list` and no `is_empty`: macOS has no function that tells a program where
+    //! something in the trash was, and what Finder notes of it for itself is not complete. macOS can
+    //! also refuse a program to touch the trash. Then the error says so, and the item stays there.
 
     use std::{borrow::Borrow, collections::HashSet};
 

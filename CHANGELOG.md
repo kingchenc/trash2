@@ -11,7 +11,7 @@ Every public name and signature of 5.6.0 is as it was.
 
 ### Added
 
-- macOS: `os_limited` with `restore_all`, `restore_all_by_ref`, `purge_all` and `metadata`, for the items that `delete_with_info` gives ([trash-rs#8](https://github.com/Byron/trash-rs/issues/8)). Nothing is replaced: if the place is taken, the item stays in the trash and comes back in `RestoreCollision`. An item that has left the trash is refused, also if another file lies at its path there by now. There is no `list`: macOS tells no program where something in the trash was.
+- macOS: `os_limited` with `restore_all`, `restore_all_by_ref`, `purge_all` and `metadata`, for the items that `delete_with_info` gives ([trash-rs#8](https://github.com/Byron/trash-rs/issues/8)). Nothing is replaced: if the place is taken, the item stays in the trash and comes back in `RestoreCollision`. An item that has left the trash is refused, also if another file lies at its path there by now. There is no `list`: macOS has no function that tells where something in the trash was, and what Finder notes of it is not complete.
 
 ### Changed
 
