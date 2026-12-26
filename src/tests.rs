@@ -276,6 +276,68 @@ mod os_limited {
         }
     }
 
+    /// Where the case of a name does not count, two items can come from one place without being
+    /// twins by their paths. The second finds the first there, and must not replace it.
+    #[cfg(windows)]
+    #[test]
+    #[serial]
+    fn restore_does_not_replace_a_name_that_differs_in_case() {
+        init_logging();
+        let place = Place::new();
+        for (name, content) in [("Report.txt", "first"), ("REPORT.TXT", "second")] {
+            let path = place.join(name);
+            std::fs::write(&path, content).unwrap();
+            trash2::delete(&path).unwrap();
+        }
+        let mut items = place.trashed();
+        items.sort_by_key(|item| std::cmp::Reverse(item.name.clone()));
+        assert_eq!(items.len(), 2);
+
+        match trash2::os_limited::restore_all(items) {
+            Err(trash2::Error::RestoreCollision { path, remaining_items }) => {
+                assert_eq!(path, place.join("REPORT.TXT"));
+                assert_eq!(remaining_items.len(), 1);
+                assert_eq!(remaining_items[0].name, "REPORT.TXT");
+            }
+            other => panic!("expected a collision, got {other:?}"),
+        }
+        assert_eq!(std::fs::read_to_string(place.join("Report.txt")).unwrap(), "first");
+        assert_eq!(place.trashed().len(), 1);
+
+        std::fs::remove_file(place.join("Report.txt")).unwrap();
+        trash2::os_limited::restore_all(place.trashed()).unwrap();
+        assert_eq!(std::fs::read_to_string(place.join("Report.txt")).unwrap(), "second");
+    }
+
+    #[test]
+    #[serial]
+    fn restore_makes_the_folder_again() {
+        init_logging();
+        let place = Place::new();
+        let folder = place.folder("folder");
+        let path = folder.join("deeper").join("file");
+        std::fs::create_dir(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "content").unwrap();
+        trash2::delete(&path).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+        trash2::os_limited::restore_all(place.trashed()).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "content");
+    }
+
+    /// An item can have left the trash since it was listed.
+    #[test]
+    #[serial]
+    fn restore_of_what_has_left_the_trash_is_an_error() {
+        init_logging();
+        let place = Place::new();
+        let path = place.file("file");
+        trash2::delete(&path).unwrap();
+        let items = place.trashed();
+        trash2::os_limited::purge_all(&items).unwrap();
+        trash2::os_limited::restore_all(items).unwrap_err();
+        assert!(path.symlink_metadata().is_err(), "nothing may pass for the restored item");
+    }
+
     #[test]
     #[serial]
     fn is_empty_matches_list() {

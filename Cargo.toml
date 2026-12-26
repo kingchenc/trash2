@@ -1,6 +1,6 @@
 [package]
 name = "trash2"
-version = "5.5.0"
+version = "5.6.0"
 authors = ["Artur Kovacs <kovacs.artur.barnabas@gmail.com>", "kingchenc"]
 license = "MIT"
 readme = "README.md"

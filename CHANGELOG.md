@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 5.6.0
+
+Every public name and signature of 5.5.0 is as it was.
+
+### Fixed
+
+- Windows: `restore_all` never replaces a file. Two items whose names differ only in case, `Report.txt` and `REPORT.TXT`, were both "restored" to one place, and the content of the first was lost for good; so was a file that another program made there in the meantime. Now the second stays in the recycle bin and comes back in `RestoreCollision`.
+- Windows: a restore makes the folder again if it is gone, as on Linux.
+
 ## 5.5.0
 
 The first release of `trash2`, the maintained successor of `trash`. It goes on from `trash` 5.4.2: every public name and signature is the same. In a program that uses `trash`, one line in `Cargo.toml` changes and nothing else:

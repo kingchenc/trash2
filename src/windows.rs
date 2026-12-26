@@ -289,9 +289,7 @@ pub fn is_empty() -> Result<bool, Error> {
 
 pub fn metadata(item: &TrashItem) -> Result<TrashItemMetadata, Error> {
     ensure_com_initialized()?;
-    let id_as_wide = to_wide_path(&item.id);
-    let parsing_name = PCWSTR(id_as_wide.as_ptr());
-    let item: IShellItem = unsafe { SHCreateItemFromParsingName(parsing_name, None)? };
+    let item = shell_item(&item.id)?;
     let is_dir = unsafe { item.GetAttributes(SFGAO_FOLDER)? } == SFGAO_FOLDER;
     let size = if is_dir {
         let pesi: IEnumShellItems = unsafe { item.BindToHandler(None, &BHID_EnumItems)? };
@@ -334,9 +332,7 @@ where
         let mut at_least_one = false;
         for item in items {
             at_least_one = true;
-            let id_as_wide = to_wide_path(&item.borrow().id);
-            let parsing_name = PCWSTR(id_as_wide.as_ptr());
-            let trash_item: IShellItem = SHCreateItemFromParsingName(parsing_name, None)?;
+            let trash_item = shell_item(&item.borrow().id)?;
             pfo.DeleteItem(&trash_item, None)?;
         }
         if at_least_one {
@@ -352,38 +348,63 @@ where
 {
     let items: Vec<_> = items.into_iter().collect();
 
-    // Do a quick and dirty check if the target items already exist at the location
-    // and if they do, return all of them, if they don't just go ahead with the processing
-    // without giving a damn.
-    // Note that this is not 'thread safe' meaning that if a paralell thread (or process)
-    // does this operation the exact same time or creates files or folders right after this check,
-    // then the files that would collide will not be detected and returned as part of an error.
-    // Instead Windows will display a prompt to the user whether they want to replace or skip.
+    // If a place is taken already, nothing is restored at all. A link that leads nowhere takes it too.
     for item in items.iter() {
         let path = item.original_path();
-        if path.exists() {
+        if path.symlink_metadata().is_ok() {
             return Err(Error::RestoreCollision { path, remaining_items: items });
         }
     }
     ensure_com_initialized()?;
-    unsafe {
-        let pfo: IFileOperation = CoCreateInstance(&FileOperation as *const _, None, CLSCTX_ALL)?;
-        pfo.SetOperationFlags(FOF_NO_UI | FOFX_EARLYFAILURE)?;
-        for item in items.iter() {
-            let id_as_wide = to_wide_path(&item.id);
-            let parsing_name = PCWSTR(id_as_wide.as_ptr());
-            let trash_item: IShellItem = SHCreateItemFromParsingName(parsing_name, None)?;
-            let parent_path_wide = to_wide_path(&item.original_parent);
-            let orig_folder_shi: IShellItem = SHCreateItemFromParsingName(PCWSTR(parent_path_wide.as_ptr()), None)?;
-            let name_wstr = to_wide_path(&item.name);
-
-            pfo.MoveItem(&trash_item, &orig_folder_shi, PCWSTR(name_wstr.as_ptr()), None)?;
+    // All are looked up before the first is moved: one that has left the bin fails the call with nothing restored.
+    let shell_items = items.iter().map(|item| shell_item(&item.id)).collect::<Result<Vec<_>, _>>()?;
+    let mut rest = items.into_iter().zip(shell_items);
+    while let Some((item, shell_item)) = rest.next() {
+        if let Err(error) = restore(&item, &shell_item) {
+            let path = item.original_path();
+            // The place was free a moment ago. Another program can have taken it, or an item before
+            // this one whose name differs only in case.
+            if is_collision(error.code()) {
+                let remaining_items = std::iter::once(item).chain(rest.map(|(item, _)| item)).collect();
+                return Err(Error::RestoreCollision { path, remaining_items });
+            }
+            return Err(Error::Os { code: error.code().0, description: describe_item_failure(&path, error.code()) });
         }
-        if !items.is_empty() {
-            perform_operations(&pfo, "restore")?;
-        }
-        Ok(())
     }
+    Ok(())
+}
+
+fn shell_item(path: impl AsRef<OsStr>) -> windows::core::Result<IShellItem> {
+    let wide_path = to_wide_path(path);
+    unsafe { SHCreateItemFromParsingName(PCWSTR(wide_path.as_ptr()), None) }
+}
+
+/// Moves an item out of the Recycle Bin to where it was, with `ITransferSource::MoveItem`. It fails
+/// if something is there, and the item stays in the bin.
+///
+/// Not `IFileOperation::MoveItem`: with `FOF_NO_UI` it replaces what is there without asking, and
+/// that is lost for good.
+fn restore(item: &TrashItem, shell_item: &IShellItem) -> windows::core::Result<()> {
+    // As Explorer does. If it fails, the lookup of the folder says why.
+    let _ = std::fs::create_dir_all(&item.original_parent);
+    let folder = self::shell_item(&item.original_parent)?;
+    let name = to_wide_path(&item.name);
+    unsafe {
+        let source: ITransferSource = shell_item.GetParent()?.BindToHandler(None, &BHID_Transfer)?;
+        source.MoveItem(shell_item, &folder, PCWSTR(name.as_ptr()), TSF_FAIL_EXIST.0 as u32).map(|_restored| ())
+    }
+}
+
+fn is_collision(code: HRESULT) -> bool {
+    code == HRESULT::from_win32(ERROR_ALREADY_EXISTS.0)
+        || code == HRESULT::from_win32(ERROR_FILE_EXISTS.0)
+        || matches!(
+            code,
+            COPYENGINE_E_ALREADY_EXISTS_NORMAL
+                | COPYENGINE_E_ALREADY_EXISTS_READONLY
+                | COPYENGINE_E_ALREADY_EXISTS_SYSTEM
+                | COPYENGINE_E_ALREADY_EXISTS_FOLDER
+        )
 }
 
 fn perform_operations(pfo: &IFileOperation, action: &str) -> Result<(), Error> {
