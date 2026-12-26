@@ -991,40 +991,9 @@ mod tests {
         assert!(account().unwrap().starts_with("S-1-"));
     }
 
-    /// The same program with the same account, but without the rights of an administrator.
-    fn run_without_rights(program: &Path, arguments: &str) -> u32 {
-        let program = to_wide_path(program);
-        let mut line = to_wide_path(format!("program {arguments}"));
-        // SAFETY: The texts end with a zero and outlive the calls, and all handles are ours.
-        unsafe {
-            let (mut token, mut without) = (HANDLE::default(), HANDLE::default());
-            OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &mut token).unwrap();
-            let token = OwnedHandle::from_raw_handle(token.0);
-            CreateRestrictedToken(HANDLE(token.as_raw_handle()), LUA_TOKEN, None, None, None, &mut without).unwrap();
-            let without = OwnedHandle::from_raw_handle(without.0);
-            let start = STARTUPINFOW { cb: size_of::<STARTUPINFOW>() as u32, ..Default::default() };
-            let mut started = PROCESS_INFORMATION::default();
-            CreateProcessAsUserW(
-                Some(HANDLE(without.as_raw_handle())),
-                PCWSTR(program.as_ptr()),
-                Some(PWSTR(line.as_mut_ptr())),
-                None,
-                None,
-                false,
-                CREATE_NO_WINDOW,
-                None,
-                None,
-                &start,
-                &mut started,
-            )
-            .unwrap();
-            let _thread = OwnedHandle::from_raw_handle(started.hThread.0);
-            let process = OwnedHandle::from_raw_handle(started.hProcess.0);
-            WaitForSingleObject(HANDLE(process.as_raw_handle()), INFINITE);
-            let mut code = 0;
-            GetExitCodeProcess(HANDLE(process.as_raw_handle()), &mut code).unwrap();
-            code
-        }
+    fn icacls(path: &Path, arguments: &[&str]) {
+        let output = Command::new("icacls").arg(path).args(arguments).output().unwrap();
+        assert!(output.status.success(), "{arguments:?}: {output:?}");
     }
 
     /// What all of this is for. It needs tests that run as administrator, as those on GitHub do.
@@ -1040,21 +1009,8 @@ mod tests {
         let path = folder.join("file.txt");
         fs::write(&path, "content").unwrap();
         // Everybody may read it, and nobody else may move it.
-        for arguments in [
-            &["/setowner", "*S-1-5-32-544", "/T"][..],
-            &["/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "*S-1-1-0:(OI)(CI)RX"],
-        ] {
-            let output = Command::new("icacls").arg(&folder).args(arguments).output().unwrap();
-            assert!(output.status.success(), "{output:?}");
-        }
-
-        // The example `trash` asks for nothing.
-        let ordinary = program().with_file_name("trash.exe");
-        let mine = place.file("mine.txt");
-        assert_eq!(run_without_rights(&ordinary, &format!("delete \"{}\"", mine.display())), 0);
-        assert!(!mine.exists());
-        assert_eq!(run_without_rights(&ordinary, &format!("delete \"{}\"", path.display())), 1);
-        assert!(path.exists(), "it was moved without the rights");
+        icacls(&folder, &["/setowner", "*S-1-5-32-544", "/T"]);
+        icacls(&folder, &["/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "*S-1-1-0:(OI)(CI)RX"]);
 
         let done = ask(&program(), &[task(&path)], launch).unwrap();
         let Done::Moved(Some(item)) = &done[0] else { panic!("{:?}", done[0]) };
@@ -1065,6 +1021,63 @@ mod tests {
 
         restore_all([item.clone()]).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "content");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1, "something was left there");
+    }
+
+    /// With the rights to save and to bring back files a program passes over every access list. Git
+    /// Bash switches them on for all that an administrator starts there.
+    fn switch_off_the_right_to_pass_over_access_lists() {
+        // SAFETY: The structures are plain data, and the token is ours.
+        unsafe {
+            let mut token = HANDLE::default();
+            OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &mut token).unwrap();
+            let token = OwnedHandle::from_raw_handle(token.0);
+            for name in [SE_BACKUP_NAME, SE_RESTORE_NAME] {
+                let mut luid = LUID::default();
+                LookupPrivilegeValueW(None, name, &mut luid).unwrap();
+                let off = LUID_AND_ATTRIBUTES { Luid: luid, Attributes: TOKEN_PRIVILEGES_ATTRIBUTES(0) };
+                let privileges = TOKEN_PRIVILEGES { PrivilegeCount: 1, Privileges: [off] };
+                let token = HANDLE(token.as_raw_handle());
+                AdjustTokenPrivileges(token, false, Some(&privileges), 0, None, None).unwrap();
+            }
+        }
+    }
+
+    /// The refusal that leads to the question, had without a weaker program: the file is closed to
+    /// everybody, so it is to this one, and to a second start with any rights as well.
+    #[test]
+    #[serial]
+    fn a_file_that_is_closed_to_everybody_is_refused_for_want_of_rights_and_stays() {
+        const EVERYBODY: &str = "*S-1-1-0";
+
+        switch_off_the_right_to_pass_over_access_lists();
+        let place = Place::new();
+        let folder = place.folder("closed");
+        let path = folder.join("file.txt");
+        fs::write(&path, "content").unwrap();
+        icacls(&path, &["/deny", &format!("{EVERYBODY}:(DE)")]);
+        icacls(&folder, &["/deny", &format!("{EVERYBODY}:(DC)")]);
+
+        let ordinary = crate::delete(&path);
+        let second = ask(&program(), &[task(&path)], launch);
+        let is_there = path.exists();
+        icacls(&folder, &["/remove:d", EVERYBODY]);
+        if is_there {
+            icacls(&path, &["/remove:d", EVERYBODY]);
+        }
+
+        assert!(is_there, "{ordinary:?}, {second:?}");
+        match ordinary {
+            Err(Error::Os { code, description }) => assert!(is_want_of_rights(HRESULT(code)), "{description}"),
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+        match &second.unwrap()[0] {
+            Done::Refused(Error::Os { code, description }) => {
+                assert!(is_want_of_rights(HRESULT(*code)), "{description}");
+                assert!(description.contains("with administrator rights"), "{description}");
+            }
+            other => panic!("expected a refusal, got {other:?}"),
+        }
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1, "something was left there");
     }
 
