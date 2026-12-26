@@ -16,7 +16,9 @@ This crate moves people's files. Of special weight here is anything by which
   the trash, restored or purged,
 - a file is deleted for good that was meant for the trash,
 - another user of the same system leads the crate astray, by symbolic links in shared trash
-  folders (`.Trash` at the top of a mount) or by a `.trashinfo` file with a made-up path.
+  folders (`.Trash` at the top of a mount) or by a `.trashinfo` file with a made-up path,
+- on Windows, the second start of a program with administrator rights (feature `elevation`)
+  does anything but move the very files into the recycle bin that the user was asked for.
 
 ## Versions
 

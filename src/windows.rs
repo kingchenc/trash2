@@ -234,6 +234,11 @@ impl TrashContext {
     pub(crate) fn delete_all_canonicalized(&self, full_paths: Vec<PathBuf>) -> Result<(), Error> {
         #[cfg(feature = "elevation")]
         if self.platform_specific.elevation {
+            ensure_com_initialized()?;
+            // As without the choice: one path that is not there keeps all where they are.
+            for parsing_name in parsing_names(&full_paths)? {
+                shell_item(parsing_name)?;
+            }
             let mut errors = self.delete_all_canonicalized_with_info(full_paths)?.into_iter().filter_map(Result::err);
             let Some(mut first) = errors.next() else { return Ok(()) };
             if let (Error::Os { description, .. } | Error::Unknown { description }, more @ 1..) =

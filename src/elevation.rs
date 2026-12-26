@@ -1228,6 +1228,8 @@ mod tests {
             assert!(!is_want_of_rights(HRESULT(*code)), "{answer:?}");
         }
         drop(holds);
+        trash.delete_all([&in_use, &place.join("missing")]).unwrap_err();
+        assert!(in_use.exists(), "`delete_all` moves nothing if one is not there");
         trash.delete(&in_use).unwrap();
         trash.delete(&in_use).unwrap_err();
         for (code, wanted) in [
