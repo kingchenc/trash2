@@ -524,6 +524,8 @@ unsafe fn get_date_deleted(item: &IShellItem2) -> Result<u64, Error> {
 
 pub fn deletion_filetime(item: &TrashItem) -> Result<u64, Error> {
     ensure_com_initialized()?;
+    // The record of the bin outlives an item that was purged or restored. The item itself does not.
+    shell_item(&item.id)?;
     let item = item_in_bin(&recycle_bin()?, &item.id)?;
     unsafe { get_date_deleted(&item) }
 }
