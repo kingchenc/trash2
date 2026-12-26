@@ -47,7 +47,8 @@ jobs:
       - name: Put the files together
         run: |
           mkdir release
-          cp target/package/*.crate Cargo.lock release/
+          cp target/package/*.crate release/
+          tar -xzf release/*.crate --directory release --strip-components 1 --wildcards '*/Cargo.lock'
           bash .github/crates.sh notes | tee release/notes.md
           rustc --version | cut -d ' ' -f 2 | tee release/rust
           ls -la release
