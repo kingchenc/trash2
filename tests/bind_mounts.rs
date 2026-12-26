@@ -249,7 +249,44 @@ fn a_read_only_common_mount_is_not_used() {
     disk.goes_there_and_back(&file, &disk.docs.join(".Trash-0"));
 }
 
-/// Or when something else lies over it.
+/// A folder that is mounted read-only keeps its files, though they could be moved away through
+/// the common mount.
+#[test]
+#[ignore = "mounts filesystems: needs root and a mount namespace"]
+#[serial]
+fn nothing_is_moved_out_of_a_read_only_mount() {
+    let disk = Disk::new("ext4");
+    let file = disk.file("docs/file");
+    disk.sh("mount -o remount,bind,ro 'my home/docs'");
+    match trash2::delete(&file) {
+        Err(Error::FileSystem { source, .. }) => assert_eq!(source.kind(), ErrorKind::ReadOnlyFilesystem),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    assert_eq!(fs::read(&file).unwrap(), CONTENT);
+    assert_eq!(disk.trashed(), []);
+    assert!(!disk.docs.join(".Trash-0").exists() && !disk.home_trash().exists());
+}
+
+/// The same for a restore out of a trash that is mounted read-only: its record could not be
+/// taken away, so the item stays there whole and listed.
+#[test]
+#[ignore = "mounts filesystems: needs root and a mount namespace"]
+#[serial]
+fn nothing_is_restored_out_of_a_read_only_mount() {
+    let disk = Disk::new("ext4");
+    let file = disk.file("docs/file");
+    trash2::delete(&file).unwrap();
+    disk.sh("mount -o remount,bind,ro 'my home'");
+    match os_limited::restore_all(disk.trashed()) {
+        Err(Error::FileSystem { source, .. }) => assert_eq!(source.kind(), ErrorKind::CrossesDevices),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    assert!(is_empty(&disk.docs), "nothing may pass for the restored item");
+    assert_eq!(disk.trashed().len(), 1);
+    assert_eq!(fs::read(disk.home_trash().join("files/file")).unwrap(), CONTENT);
+}
+
+/// A common mount that something else lies over is not used either.
 #[test]
 #[ignore = "mounts filesystems: needs root and a mount namespace"]
 #[serial]

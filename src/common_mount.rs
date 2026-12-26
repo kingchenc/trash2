@@ -70,6 +70,10 @@ impl Mounts {
         if filesystem != other_filesystem {
             return None;
         }
+        // What was mounted read-only stays as it is, though another mount would let us write there.
+        if [wanted_from.mount, wanted_to.mount].iter().any(|&id| self.is_read_only(id)) {
+            return None;
+        }
         self.0.iter().filter(|mount| mount.filesystem == filesystem && !mount.read_only).find_map(|mount| {
             let from = Folder::open(&mount.mount_point.join(from.strip_prefix(&mount.root).ok()?)).ok()?;
             let to = Folder::open(&mount.mount_point.join(to.strip_prefix(&mount.root).ok()?)).ok()?;
@@ -81,6 +85,10 @@ impl Mounts {
                 OneMount { from: from.file, to: to.file }
             })
         })
+    }
+
+    fn is_read_only(&self, id: u64) -> bool {
+        self.0.iter().any(|mount| mount.id == id && mount.read_only)
     }
 
     /// The filesystem that `path` is on, and its path from the root of that.
@@ -229,13 +237,12 @@ mod tests {
             mount_point,
             read_only: false,
         };
-        // The mount that shows the folders is read-only, and the other one shows folders of the same names.
-        let mounts = Mounts(vec![
-            Mount { read_only: true, ..mount(id, root.join("real")) },
-            mount(id, root.join("other")),
-            mount(id + 1, root.join("real")),
-        ]);
+        // One mount shows other folders of the same names, one is not that of the folders.
+        let mounts = Mounts(vec![mount(id, root.join("other")), mount(id + 1, root.join("real"))]);
         assert!(mounts.open_through_one(&from, &to).is_none());
+
+        let read_only = Mount { read_only: true, ..mount(id, root.join("real")) };
+        assert!(Mounts(vec![read_only]).open_through_one(&from, &to).is_none());
 
         assert!(Mounts(vec![mount(id, root.join("real"))]).open_through_one(&from, &to).is_some());
         assert!(Mounts(Vec::new()).open_through_one(&from, &to).is_none());
