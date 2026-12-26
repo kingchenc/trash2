@@ -309,6 +309,51 @@ mod os_limited {
         assert_eq!(std::fs::read_to_string(place.join("Report.txt")).unwrap(), "second");
     }
 
+    /// A folder comes back to where a file of its name in another case is by then, and a file to
+    /// where a folder is.
+    #[cfg(windows)]
+    #[test]
+    #[serial]
+    fn restore_tells_a_folder_in_the_place_of_a_file_and_a_file_in_that_of_a_folder() {
+        init_logging();
+        for (first, second, first_is_folder) in [("Thing", "THING", false), ("Q", "q", true)] {
+            let place = Place::new();
+            let make = |name: &str, folder: bool| {
+                let path = place.join(name);
+                if folder {
+                    std::fs::create_dir(&path).unwrap();
+                    std::fs::write(path.join("inside"), name).unwrap();
+                } else {
+                    std::fs::write(&path, name).unwrap();
+                }
+                trash2::delete_with_info(&path).unwrap().unwrap()
+            };
+            let content = |name: &str, folder: bool| {
+                let path = place.join(name);
+                std::fs::read_to_string(if folder { path.join("inside") } else { path }).unwrap()
+            };
+            let items = [make(first, first_is_folder), make(second, !first_is_folder)];
+
+            match trash2::os_limited::restore_all(items.clone()) {
+                Err(trash2::Error::RestoreCollision { path, remaining_items }) => {
+                    assert_eq!(path, place.join(second));
+                    assert_eq!(remaining_items, items[1..]);
+                }
+                other => panic!("{second} after {first}: expected a collision, got {other:?}"),
+            }
+            assert_eq!(content(first, first_is_folder), first);
+            assert_eq!(place.trashed(), items[1..]);
+
+            if first_is_folder {
+                std::fs::remove_dir_all(place.join(first)).unwrap();
+            } else {
+                std::fs::remove_file(place.join(first)).unwrap();
+            }
+            trash2::os_limited::restore_all(place.trashed()).unwrap();
+            assert_eq!(content(second, !first_is_folder), second);
+        }
+    }
+
     #[test]
     #[serial]
     fn restore_makes_the_folder_again() {

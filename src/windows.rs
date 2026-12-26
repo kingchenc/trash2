@@ -67,7 +67,9 @@ fn copy_engine_reason(code: HRESULT) -> Option<&'static str> {
         COPYENGINE_E_ALREADY_EXISTS_NORMAL
         | COPYENGINE_E_ALREADY_EXISTS_READONLY
         | COPYENGINE_E_ALREADY_EXISTS_SYSTEM
-        | COPYENGINE_E_ALREADY_EXISTS_FOLDER => "the destination already exists",
+        | COPYENGINE_E_ALREADY_EXISTS_FOLDER
+        | COPYENGINE_E_FLD_IS_FILE_DEST
+        | COPYENGINE_E_FILE_IS_FLD_DEST => "the destination already exists",
         COPYENGINE_E_DISK_FULL | COPYENGINE_E_DISK_FULL_CLEAN => "the destination is full",
         COPYENGINE_E_CANT_REACH_SOURCE => "the source cannot be reached",
         COPYENGINE_E_RECYCLE_FORCE_NUKE => "the Recycle Bin is not available on this drive",
@@ -458,6 +460,8 @@ fn is_collision(code: HRESULT) -> bool {
                 | COPYENGINE_E_ALREADY_EXISTS_READONLY
                 | COPYENGINE_E_ALREADY_EXISTS_SYSTEM
                 | COPYENGINE_E_ALREADY_EXISTS_FOLDER
+                | COPYENGINE_E_FLD_IS_FILE_DEST
+                | COPYENGINE_E_FILE_IS_FLD_DEST
         )
 }
 
