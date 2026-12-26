@@ -4,7 +4,7 @@
 //! of its names. A program that uses `trash` changes one line in its `Cargo.toml` and nothing else:
 //!
 //! ```toml
-//! trash = { package = "trash2", version = "5.5" }
+//! trash = { package = "trash2", version = "5.6" }
 //! ```
 //!
 //! On Windows and with the Freedesktop backend, `os_limited` also provides functions to list,
