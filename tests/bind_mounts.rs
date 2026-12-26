@@ -62,6 +62,13 @@ impl Disk {
         assert!(output.status.success(), "{script}: {output:?}");
     }
 
+    /// The example `trash`, for what another user is to do.
+    fn bring_the_program(&self) {
+        let test = std::env::current_exe().unwrap();
+        let program = test.ancestors().map(|dir| dir.join("examples/trash")).find(|path| path.is_file());
+        fs::copy(program.expect("cargo build --example trash"), self.dir.join("trash")).unwrap();
+    }
+
     fn home_trash(&self) -> PathBuf {
         self.home.join("share/Trash")
     }
@@ -384,6 +391,24 @@ fn a_restore_makes_the_folder_again() {
     assert_eq!(fs::read(&file).unwrap(), CONTENT);
 }
 
+/// What is mounted below a folder is not that folder's: a copy into the home trash would take it
+/// along, and removing the folder would empty it.
+#[test]
+#[ignore = "mounts filesystems: needs root and a mount namespace"]
+#[serial]
+fn a_folder_that_holds_a_mount_is_not_copied_away() {
+    let disk = Disk::new("ext4");
+    disk.bring_the_program();
+    disk.sh("umount persist && mkdir -p 'my home/docs/folder/mounted' 'my home/share' && \
+         mount -t tmpfs tmpfs 'my home/docs/folder/mounted'");
+    disk.file("docs/folder/mounted/file");
+    disk.sh("chown -R nobody 'my home/docs/folder' 'my home/share'");
+    disk.sh(
+        "! runuser -u nobody -- env XDG_DATA_HOME=\"$PWD/my home/share\" ./trash delete 'my home/docs/folder/' && \
+         test -f 'my home/docs/folder/mounted/file' && test -z \"$(ls -A 'my home/share/Trash/files')\"",
+    );
+}
+
 /// A user who may not go through the common mount has the trash of the mount, as before; one who
 /// may has the home trash, without any right to list the folders on the way.
 #[test]
@@ -391,9 +416,7 @@ fn a_restore_makes_the_folder_again() {
 #[serial]
 fn a_user_needs_to_reach_the_common_mount() {
     let disk = Disk::new("ext4");
-    let test = std::env::current_exe().unwrap();
-    let program = test.ancestors().map(|dir| dir.join("examples/trash")).find(|path| path.is_file());
-    fs::copy(program.expect("cargo build --example trash"), disk.dir.join("trash")).unwrap();
+    disk.bring_the_program();
     let delete = |name: &str| {
         disk.sh(&format!(
             "chown -R nobody 'my home' && \

@@ -1017,7 +1017,7 @@ mod tests {
         fmt,
         fs::File,
         io::ErrorKind,
-        os::unix::{self, ffi::OsStringExt, fs::PermissionsExt},
+        os::unix::{self, ffi::OsStringExt, fs::MetadataExt, fs::PermissionsExt},
         path::{Path, PathBuf},
         process::Command,
     };
@@ -1342,6 +1342,199 @@ mod tests {
         assert!(target.is_dir());
         assert!(!payload.is_symlink());
         assert!(!receipt.exists());
+    }
+
+    /// Two folders on different filesystems: a source and a trash, or the other way round.
+    #[cfg(target_os = "linux")]
+    fn two_filesystems() -> Option<(tempfile::TempDir, tempfile::TempDir)> {
+        let (one, other) = (tempfile::tempdir_in("/dev/shm").ok()?, tempfile::tempdir_in(".").unwrap());
+        let device = |dir: &tempfile::TempDir| dir.path().metadata().unwrap().dev();
+        if device(&one) == device(&other) {
+            eprintln!("skipped: /dev/shm is not a filesystem of its own");
+            return None;
+        }
+        Some((one, other))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn names_in(dir: &Path) -> Vec<OsString> {
+        let mut names: Vec<_> = std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+        names.sort();
+        names
+    }
+
+    /// With a deadline: some of what is tried here waited for ever.
+    #[cfg(target_os = "linux")]
+    fn in_time<T: Send + 'static>(action: impl FnOnce() -> T + Send + 'static) -> T {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || sender.send(action()));
+        receiver.recv_timeout(std::time::Duration::from_secs(10)).expect("it ends")
+    }
+
+    #[cfg(target_os = "linux")]
+    fn trash_in_time(source: &Path, trash: &Path) -> Result<(), super::FsError> {
+        let (source, trash) = (source.to_owned(), trash.to_owned());
+        in_time(move || super::move_to_trash(source, trash, None))
+    }
+
+    /// An item in a trash, as another program could have put it there, and where it came from.
+    #[cfg(target_os = "linux")]
+    fn item_in(trash: &Path, name: &str, original: &Path) -> crate::TrashItem {
+        let info = trash.join("info").join(format!("{name}.trashinfo"));
+        std::fs::create_dir_all(info.parent().unwrap()).unwrap();
+        std::fs::write(&info, format!("[Trash Info]\nPath={}\n", encode_uri_path(original))).unwrap();
+        crate::TrashItem {
+            id: info.into(),
+            name: original.file_name().unwrap().to_owned(),
+            original_parent: original.parent().unwrap().to_owned(),
+            time_deleted: -1,
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn chmod(path: &Path, mode: u32) {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    fn fifo(path: &Path) {
+        assert!(Command::new("mkfifo").arg(path).status().unwrap().success());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_link_crosses_filesystems_as_a_link() {
+        let Some((source, trash)) = two_filesystems() else { return };
+        std::fs::create_dir(source.path().join("folder")).unwrap();
+        std::fs::write(source.path().join("folder/kept"), b"kept").unwrap();
+        for (name, target) in [("to-folder", "folder"), ("to-file", "folder/kept"), ("to-nothing", "missing")] {
+            let link = source.path().join(name);
+            unix::fs::symlink(target, &link).unwrap();
+
+            trash_in_time(&link, trash.path()).unwrap();
+
+            assert!(!link.is_symlink(), "{name} is still there");
+            assert_eq!(std::fs::read_link(trash.path().join("files").join(name)).unwrap(), Path::new(target));
+        }
+        assert_eq!(names_in(&trash.path().join("files")), ["to-file", "to-folder", "to-nothing"]);
+        assert_eq!(names_in(&trash.path().join("info")).len(), 3);
+        assert_eq!(std::fs::read(source.path().join("folder/kept")).unwrap(), b"kept");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_cannot_be_copied_whole_leaves_nothing_in_the_trash() {
+        let Some((source, trash)) = two_filesystems() else { return };
+        let folder = source.path().join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("a"), b"content").unwrap();
+        fifo(&folder.join("b-pipe"));
+
+        trash_in_time(&folder, trash.path()).unwrap_err();
+        assert_eq!(names_in(&folder), ["a", "b-pipe"]);
+        assert_eq!(std::fs::read(folder.join("a")).unwrap(), b"content");
+        assert!(names_in(&trash.path().join("files")).is_empty());
+        assert!(names_in(&trash.path().join("info")).is_empty());
+
+        trash_in_time(&folder.join("b-pipe"), trash.path()).unwrap_err();
+        assert_eq!(names_in(&folder), ["a", "b-pipe"]);
+        assert!(names_in(&trash.path().join("files")).is_empty());
+    }
+
+    /// The file is still whole where it was, so a copy in the trash would be one too many.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_file_that_cannot_be_removed_leaves_nothing_in_the_trash() {
+        let Some((source, trash)) = two_filesystems() else { return };
+        let locked = source.path().join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::write(locked.join("file"), b"content").unwrap();
+        chmod(&locked, 0o555);
+
+        let result = trash_in_time(&locked.join("file"), trash.path());
+        chmod(&locked, 0o755);
+
+        result.unwrap_err();
+        assert_eq!(std::fs::read(locked.join("file")).unwrap(), b"content");
+        assert!(names_in(&trash.path().join("files")).is_empty());
+        assert!(names_in(&trash.path().join("info")).is_empty());
+    }
+
+    /// A part of the folder is gone from its place: the trash has the only whole copy, so it has
+    /// to stay listed there.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_removed_in_part_stays_listed_in_the_trash() {
+        let Some((source, trash)) = two_filesystems() else { return };
+        let folder = source.path().join("folder");
+        let locked = folder.join("locked");
+        std::fs::create_dir_all(&locked).unwrap();
+        std::fs::write(locked.join("file"), b"content").unwrap();
+        chmod(&locked, 0o555);
+
+        let result = trash_in_time(&folder, trash.path());
+        chmod(&locked, 0o755);
+        let copy = trash.path().join("files/folder/locked");
+        let mode = copy.metadata().unwrap().permissions().mode() & 0o777;
+        chmod(&copy, 0o755);
+
+        result.unwrap_err();
+        assert_eq!(mode, 0o555);
+        assert_eq!(std::fs::read(copy.join("file")).unwrap(), b"content");
+        assert_eq!(names_in(&trash.path().join("info")), ["folder.trashinfo"]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_item_is_restored_to_another_filesystem_as_it_was() {
+        let Some((trash, home)) = two_filesystems() else { return };
+        let original = home.path().canonicalize().unwrap().join("folder");
+        let payload = trash.path().join("files/folder");
+        std::fs::create_dir_all(payload.join("inner")).unwrap();
+        std::fs::write(payload.join("inner/program"), b"content").unwrap();
+        unix::fs::symlink("inner/program", payload.join("link")).unwrap();
+        let time = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        let old = std::fs::FileTimes::new().set_modified(time);
+        File::options().write(true).open(payload.join("inner/program")).unwrap().set_times(old).unwrap();
+        chmod(&payload.join("inner/program"), 0o741);
+        File::open(payload.join("inner")).unwrap().set_times(old).unwrap();
+        let item = item_in(trash.path(), "folder", &original);
+
+        in_time(move || restore_all([item])).unwrap();
+
+        let program = original.join("inner/program");
+        assert_eq!(std::fs::read(&program).unwrap(), b"content");
+        assert_eq!(program.metadata().unwrap().permissions().mode() & 0o777, 0o741);
+        assert_eq!(program.metadata().unwrap().modified().unwrap(), time);
+        assert_eq!(original.join("inner").metadata().unwrap().modified().unwrap(), time);
+        assert_eq!(std::fs::read_link(original.join("link")).unwrap(), Path::new("inner/program"));
+        assert_eq!(names_in(home.path()), ["folder"]);
+        assert!(names_in(&trash.path().join("files")).is_empty());
+        assert!(names_in(&trash.path().join("info")).is_empty());
+
+        // And a file alone.
+        std::fs::write(trash.path().join("files/file"), b"alone").unwrap();
+        let item = item_in(trash.path(), "file", &original.join("file"));
+        in_time(move || restore_all([item])).unwrap();
+        assert_eq!(std::fs::read(original.join("file")).unwrap(), b"alone");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_restore_to_another_filesystem_is_whole_or_not_at_all() {
+        let Some((trash, home)) = two_filesystems() else { return };
+        let original = home.path().canonicalize().unwrap().join("folder");
+        let payload = trash.path().join("files/folder");
+        std::fs::create_dir_all(&payload).unwrap();
+        std::fs::write(payload.join("a"), b"content").unwrap();
+        fifo(&payload.join("b-pipe"));
+        let item = item_in(trash.path(), "folder", &original);
+
+        in_time(move || restore_all([item])).unwrap_err();
+
+        assert!(names_in(home.path()).is_empty());
+        assert_eq!(names_in(&payload), ["a", "b-pipe"]);
+        assert_eq!(names_in(&trash.path().join("info")), ["folder.trashinfo"]);
     }
 
     #[test]
