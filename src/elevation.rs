@@ -955,6 +955,83 @@ mod tests {
         assert!(place.trashed().is_empty());
     }
 
+    /// The same program with the same account, but without the rights of an administrator.
+    fn run_without_rights(program: &Path, arguments: &str) -> u32 {
+        let program = to_wide_path(program);
+        let mut line = to_wide_path(format!("program {arguments}"));
+        // SAFETY: The texts end with a zero and outlive the calls, and all handles are ours.
+        unsafe {
+            let (mut token, mut without) = (HANDLE::default(), HANDLE::default());
+            OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &mut token).unwrap();
+            let token = OwnedHandle::from_raw_handle(token.0);
+            CreateRestrictedToken(HANDLE(token.as_raw_handle()), LUA_TOKEN, None, None, None, &mut without).unwrap();
+            let without = OwnedHandle::from_raw_handle(without.0);
+            let start = STARTUPINFOW { cb: size_of::<STARTUPINFOW>() as u32, ..Default::default() };
+            let mut started = PROCESS_INFORMATION::default();
+            CreateProcessAsUserW(
+                Some(HANDLE(without.as_raw_handle())),
+                PCWSTR(program.as_ptr()),
+                Some(PWSTR(line.as_mut_ptr())),
+                None,
+                None,
+                false,
+                CREATE_NO_WINDOW,
+                None,
+                None,
+                &start,
+                &mut started,
+            )
+            .unwrap();
+            let _thread = OwnedHandle::from_raw_handle(started.hThread.0);
+            let process = OwnedHandle::from_raw_handle(started.hProcess.0);
+            WaitForSingleObject(HANDLE(process.as_raw_handle()), INFINITE);
+            let mut code = 0;
+            GetExitCodeProcess(HANDLE(process.as_raw_handle()), &mut code).unwrap();
+            code
+        }
+    }
+
+    /// What all of this is for. It needs tests that run as administrator, as those on GitHub do.
+    #[test]
+    #[serial]
+    fn with_the_rights_a_file_of_an_administrator_is_moved() {
+        if !has_rights() {
+            eprintln!("skipped: the tests do not run as administrator");
+            return;
+        }
+        let place = Place::new();
+        let folder = place.folder("of an administrator");
+        let path = folder.join("file.txt");
+        fs::write(&path, "content").unwrap();
+        // Everybody may read it, and nobody else may move it.
+        for arguments in [
+            &["/setowner", "*S-1-5-32-544", "/T"][..],
+            &["/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "*S-1-1-0:(OI)(CI)RX"],
+        ] {
+            let output = Command::new("icacls").arg(&folder).args(arguments).output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+        }
+
+        // The example `trash` asks for nothing.
+        let ordinary = program().with_file_name("trash.exe");
+        let mine = place.file("mine.txt");
+        assert_eq!(run_without_rights(&ordinary, &format!("delete \"{}\"", mine.display())), 0);
+        assert!(!mine.exists());
+        assert_eq!(run_without_rights(&ordinary, &format!("delete \"{}\"", path.display())), 1);
+        assert!(path.exists(), "it was moved without the rights");
+
+        let done = ask(&program(), &[task(&path)], launch).unwrap();
+        let Done::Moved(Some(item)) = &done[0] else { panic!("{:?}", done[0]) };
+        assert!(!path.exists());
+        assert_eq!(item.original_path(), path);
+        assert!(place.trashed().contains(item));
+        println!("moved with the rights, listed as {:?}", item.id);
+
+        restore_all([item.clone()]).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "content");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1, "something was left there");
+    }
+
     /// The point of not leaving it to the Shell: it is in the bin, or it is where it was.
     #[test]
     #[serial]
