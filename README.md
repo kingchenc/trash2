@@ -39,6 +39,22 @@ cargo add trash2 --rename trash
 
 By hand it is one line in `Cargo.toml`: `trash = { package = "trash2", version = "5.7" }`
 
+**⌨️ On the command line**, a program of its own: `trash2 old.txt`
+
+```bash
+cargo install trash2-cli
+```
+
+With Homebrew, on macOS and Linux:
+
+```bash
+brew tap kingchenc/trash2 \
+  https://github.com/kingchenc/trash2
+brew install trash2
+```
+
+Or finished for Windows, Linux and macOS, at [the newest release](https://github.com/kingchenc/trash2/releases/latest). [What it can do](https://github.com/kingchenc/trash2/tree/main/cli#readme)
+
 ### Try it
 
 ```rust,no_run

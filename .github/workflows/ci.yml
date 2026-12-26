@@ -56,18 +56,26 @@ jobs:
           cargo fmt --manifest-path compat/Cargo.toml --check
       - name: Clippy
         run: |
-          cargo clippy --all-targets -- -D warnings
+          cargo clippy --workspace --all-targets -- -D warnings
           cargo clippy --all-targets --no-default-features --features ${{ matrix.without_jiff }} -- -D warnings
       - name: Test
         run: bash .github/test.sh
       - name: Test without jiff
         run: bash .github/test.sh --no-default-features --features ${{ matrix.without_jiff }}
+      - name: Test the program
+        run: bash .github/test.sh -p trash2-cli
       - name: Documentation
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --no-deps
       - name: A program written for trash builds with it
         run: bash .github/compat.sh
+      - name: Install the program by Homebrew
+        if: runner.os == 'macOS'
+        run: |
+          bash .github/program.sh aarch64-apple-darwin
+          bash .github/homebrew.sh dist/trash2-*-aarch64-apple-darwin.tar.gz
+          if [ -e Formula/trash2.rb ]; then bash .github/homebrew.sh; fi
 
   portal:
     name: portal
@@ -151,6 +159,8 @@ jobs:
         run: cross build --target x86_64-unknown-netbsd
       - name: Build without jiff
         run: cross build --target x86_64-unknown-netbsd --no-default-features --features coinit_apartmentthreaded,freedesktop
+      - name: Build the program
+        run: cross build --target x86_64-unknown-netbsd -p trash2-cli
 
   flatpak:
     name: Flatpak
@@ -226,6 +236,7 @@ jobs:
           rustup toolchain install "$rust" --profile minimal
           cargo "+$rust" check
           cargo "+$rust" check --no-default-features --features coinit_apartmentthreaded,freedesktop
+          cargo "+$rust" check -p trash2-cli
           if [ "$RUNNER_OS" = Linux ]; then cargo "+$rust" check --no-default-features --features portal; fi
 
   interface:
@@ -279,7 +290,7 @@ jobs:
       - name: Fetch cargo-deny
         run: bash .github/tool.sh cargo-deny
       - name: Holes, licences and origins
-        run: cargo deny --all-features check
+        run: cargo deny --workspace --all-features check
 
   # The one check a rule on main has to ask for: every job above ran and is green.
   all:

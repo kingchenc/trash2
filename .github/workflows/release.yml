@@ -1,8 +1,9 @@
 name: Release
 
-# A tag v* publishes the version to crates.io and makes its release here. A request that
-# changes how that is done tries all of it but the publishing: the package lies at that run
-# for a few days.
+# A tag v* publishes the version to crates.io, the library and then the program, and makes its
+# release here with the finished programs. A request that changes how that is done tries all of
+# it but the publishing: the files lie at that run for a few days. After the release, the
+# formula for Homebrew is brought up by: bash .github/formula.sh update <tag>
 on:
   push:
     tags: ["v*"]
@@ -11,6 +12,9 @@ on:
       - .github/workflows/release.yml
       - .github/crates.sh
       - .github/crates.test.sh
+      - .github/program.sh
+      - .github/formula.sh
+      - cli/**
 
 permissions:
   contents: read
@@ -48,7 +52,7 @@ jobs:
         run: |
           mkdir release
           cp target/package/*.crate release/
-          tar -xzf release/*.crate --directory release --strip-components 1 --wildcards '*/Cargo.lock'
+          cp Cargo.lock release/
           bash .github/crates.sh notes | tee release/notes.md
           rustc --version | cut -d ' ' -f 2 | tee release/rust
           ls -la release
@@ -59,11 +63,91 @@ jobs:
           retention-days: 5
           path: release/*
 
+  # The finished programs, each tested as it is given out.
+  programs:
+    name: programs • ${{ matrix.name }}
+    needs: package
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The older the system, the older the C library that the first of them asks for. The
+          # second brings its own and runs on every Linux.
+          - { name: Linux, os: ubuntu-22.04, targets: x86_64-unknown-linux-gnu x86_64-unknown-linux-musl }
+          - { name: Linux on ARM, os: ubuntu-22.04-arm, targets: aarch64-unknown-linux-gnu aarch64-unknown-linux-musl }
+          - { name: Windows, os: windows-latest, targets: x86_64-pc-windows-msvc }
+          - { name: macOS, os: macos-latest, targets: aarch64-apple-darwin x86_64-apple-darwin }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+      - name: The Rust and the dependencies of the package
+        run: |
+          rust=$(cat "$RUNNER_TEMP/release/rust")
+          rustup toolchain install "$rust" --profile minimal --no-self-update
+          echo "RUSTUP_TOOLCHAIN=$rust" >>"$GITHUB_ENV"
+          cp "$RUNNER_TEMP/release/Cargo.lock" .
+      - name: Build, test and pack
+        env:
+          LOCKED: --locked
+        run: bash .github/program.sh ${{ matrix.targets }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: programs-${{ matrix.os }}
+          if-no-files-found: error
+          retention-days: 5
+          path: dist/*
+
+  # The files of the release as they will be, and the formula that they make possible.
+  files:
+    name: files of the release
+    needs: [package, programs]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: loaded
+      - name: Put them together
+        run: |
+          mkdir files
+          mv loaded/programs-*/* loaded/release/*.crate files/
+          (cd files && sha256sum -- * | tee SHA256SUMS)
+          cp loaded/release/notes.md .
+          # Two packages, a program for each of seven targets, and the checksums.
+          test "$(find files -type f | wc -l)" = 10
+      - name: The formula can be written
+        run: |
+          version=$(basename files/trash2-cli-*.crate .crate)
+          bash .github/formula.sh write "${version#trash2-cli-}" files/SHA256SUMS \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/v${version#trash2-cli-}" | tee trash2.rb
+          ruby -c trash2.rb
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files
+          if-no-files-found: error
+          retention-days: 5
+          path: |
+            files
+            notes.md
+
   # What crates.io has once stays there for good. What it has already is passed over, so this
   # can be run again.
   publish:
     name: crates.io
-    needs: package
+    needs: [package, files]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -87,8 +171,8 @@ jobs:
           cp "$RUNNER_TEMP/release/Cargo.lock" .
       # crates.io takes the first version of a package only with a key: the secret
       # CARGO_REGISTRY_TOKEN. Once this workflow (release.yml) is entered as the trusted
-      # publisher there, set the repository variable CRATES_IO_TRUSTED to true and delete the
-      # secret: each release then gets a key of its own that ends with it.
+      # publisher of both packages there, set the repository variable CRATES_IO_TRUSTED to true
+      # and delete the secret: each release then gets a key of its own that ends with it.
       - name: Ask crates.io for a key
         id: trusted
         if: vars.CRATES_IO_TRUSTED == 'true'
@@ -96,15 +180,14 @@ jobs:
       - name: Publish
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.trusted.outputs.token || secrets.CARGO_REGISTRY_TOKEN }}
-        run: |
-          CRATE=$(ls "$RUNNER_TEMP"/release/*.crate)
-          export CRATE
-          bash .github/crates.sh publish "$GITHUB_REF_NAME"
+          CRATES: ${{ runner.temp }}/release
+        run: bash .github/crates.sh publish "$GITHUB_REF_NAME"
 
-  # Run again, it goes on where it stood.
+  # Run again, it goes on where it stood. What is out already is not touched: people and the
+  # formula have the checksums of its files.
   release:
     name: release on GitHub
-    needs: publish
+    needs: [files, publish]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -119,15 +202,26 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release
+          name: files
           path: release
+      - name: Is it out already?
+        id: out
+        run: |
+          draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || echo none)
+          echo "$TAG: draft: $draft"
+          echo "draft=$draft" >>"$GITHUB_OUTPUT"
       - name: Attest where it was built
+        if: steps.out.outputs.draft != 'false'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: release/*.crate
+          subject-path: release/files/*
       - name: Make the release
+        if: steps.out.outputs.draft != 'false'
+        env:
+          DRAFT: ${{ steps.out.outputs.draft }}
         run: |
-          gh release view "$TAG" >/dev/null 2>&1 ||
+          if [ "$DRAFT" = none ]; then
             gh release create "$TAG" --draft --verify-tag --title "trash2 ${TAG#v}" --notes-file release/notes.md
-          gh release upload "$TAG" release/*.crate --clobber
+          fi
+          gh release upload "$TAG" release/files/* --clobber
           gh release edit "$TAG" --draft=false

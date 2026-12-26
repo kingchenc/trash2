@@ -1,6 +1,6 @@
 # What a dependency may not be: known to have a hole, taken back, of a licence that asks more
 # than MIT does, or from anywhere but crates.io.
-# Run it with:  cargo deny --all-features check
+# Run it with:  cargo deny --workspace --all-features check
 
 [graph]
 # The systems the crate is made for. What only others would need is not looked at.
@@ -8,6 +8,7 @@ targets = [
     "x86_64-unknown-linux-gnu",
     "x86_64-pc-windows-msvc",
     "aarch64-apple-darwin",
+    "x86_64-unknown-linux-musl",
     "x86_64-unknown-freebsd",
     "x86_64-unknown-netbsd",
 ]
