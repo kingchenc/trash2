@@ -13,6 +13,7 @@ Every public name and signature of 5.5.0 is as it was.
 
 - `delete_with_info` and `delete_all_with_info`, as functions and on `TrashContext`: they move files to the trash like `delete` and `delete_all`, and give back the `TrashItem` that the system itself names for each ([trash-rs#38](https://github.com/Byron/trash-rs/issues/38)). It can be restored or purged at once, also where others were deleted from the same place. On macOS its `id` is the path in the trash. For each path there is an answer of its own, and where the system does not name the item, as the portal does, the answer is `None` and no error.
 - `os_limited::restore_all_by_ref` restores items and leaves them to the caller ([trash-rs#54](https://github.com/Byron/trash-rs/issues/54)). `purge_all` takes references already.
+- Windows: `os_limited::deletion_filetime` gives the time of deletion as Windows says it, a `FILETIME` ([trash-rs#78](https://github.com/Byron/trash-rs/issues/78)). The field `time_deleted` stays as it is.
 
 ### Fixed
 

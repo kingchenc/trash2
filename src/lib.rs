@@ -621,6 +621,35 @@ pub mod os_limited {
         platform::metadata(item)
     }
 
+    /// Returns when an item was deleted as Windows itself says it: a `FILETIME`, the number of
+    /// 100-nanosecond intervals since January 1, 1601 (UTC).
+    ///
+    /// It is of the same kind as the times of `std::os::windows::fs::MetadataExt`, so the two can
+    /// be compared without converting. The Shell cuts it to a whole second.
+    /// [`TrashItem::time_deleted`] is the same moment in seconds since the Unix epoch, on every
+    /// system.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use std::{fs, os::windows::fs::MetadataExt};
+    /// use trash2::{delete_with_info, os_limited::deletion_filetime};
+    /// # #[allow(dead_code)] mod place { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/place/mod.rs")); }
+    /// # let place = place::Place::enter();
+    ///
+    /// fs::write("delete_me", "content").unwrap();
+    /// let written = fs::metadata("delete_me").unwrap().last_write_time();
+    /// if let Some(item) = delete_with_info("delete_me").unwrap() {
+    ///     let deleted = deletion_filetime(&item).unwrap();
+    ///     const SECOND: u64 = 10_000_000;
+    ///     assert!(deleted + SECOND > written);
+    /// }
+    /// ```
+    #[cfg(target_os = "windows")]
+    pub fn deletion_filetime(item: &TrashItem) -> Result<u64, Error> {
+        platform::deletion_filetime(item)
+    }
+
     /// Deletes all the provided [`TrashItem`]s permanently.
     ///
     /// This function consumes the provided items.

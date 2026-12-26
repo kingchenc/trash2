@@ -339,6 +339,49 @@ fn delete_reports_why_an_item_was_refused() {
     }
 }
 
+/// The time is what Explorer shows for the item, to the last digit. The record of the bin beside
+/// the item is finer, and says the same second.
+#[cfg(windows)]
+#[test]
+#[serial]
+fn deletion_filetime_is_what_windows_says() {
+    use trash2::os_limited::{deletion_filetime, purge_all};
+
+    const UNIX_EPOCH_AS_FILETIME: u64 = 116_444_736_000_000_000;
+    const SECOND: u64 = 10_000_000;
+
+    init_logging();
+    let place = Place::new();
+    let now = || {
+        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+        UNIX_EPOCH_AS_FILETIME + since.as_nanos() as u64 / 100
+    };
+    let before = now();
+    let item = trash2::delete_with_info(place.file("file.txt")).unwrap().unwrap();
+    let time = deletion_filetime(&item).unwrap();
+    assert!((before - SECOND..=now()).contains(&time), "{time} is not between {before} and now");
+    assert_eq!(((time - UNIX_EPOCH_AS_FILETIME) / SECOND) as i64, item.time_deleted);
+
+    let in_bin = Path::new(&item.id);
+    let record = in_bin.file_name().unwrap().to_str().unwrap().replacen("$R", "$I", 1);
+    let record = std::fs::read(in_bin.with_file_name(record)).unwrap();
+    assert_eq!(time / SECOND, u64::from_le_bytes(record[16..24].try_into().unwrap()) / SECOND);
+
+    let output = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", r#"
+            $item = (New-Object -ComObject Shell.Application).NameSpace(10).Items() | Where-Object Path -eq $env:TRASH_TEST_ITEM
+            $item.ExtendedProperty('System.Recycle.DateDeleted').ToFileTimeUtc()
+        "#])
+        .env("TRASH_TEST_ITEM", &item.id)
+        .output()
+        .unwrap();
+    let shown: u64 = String::from_utf8_lossy(&output.stdout).trim().parse().unwrap_or_else(|_| panic!("{output:?}"));
+    assert_eq!(shown, time);
+
+    purge_all([&item]).unwrap();
+    deletion_filetime(&item).unwrap_err();
+}
+
 /// The default quota and percentage-based policies are bounded by the volume
 /// size. Also account for an explicit per-volume MaxCapacity (in MiB).
 #[cfg(windows)]

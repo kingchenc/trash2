@@ -511,12 +511,21 @@ unsafe fn get_date_deleted_unix(item: &IShellItem2) -> Result<i64, Error> {
     const EPOCH_AS_FILETIME: u64 = 116444736000000000;
     const HUNDREDS_OF_NANOSECONDS: u64 = 10000000;
 
-    let time = item.GetFileTime(&SCID_DATE_DELETED)?;
-    let time_u64 = ((time.dwHighDateTime as u64) << 32) | (time.dwLowDateTime as u64);
-    let rel_to_linux_epoch = time_u64 - EPOCH_AS_FILETIME;
+    let rel_to_linux_epoch = get_date_deleted(item)? - EPOCH_AS_FILETIME;
     let seconds_since_unix_epoch = rel_to_linux_epoch / HUNDREDS_OF_NANOSECONDS;
 
     Ok(seconds_since_unix_epoch as i64)
+}
+
+unsafe fn get_date_deleted(item: &IShellItem2) -> Result<u64, Error> {
+    let time = item.GetFileTime(&SCID_DATE_DELETED)?;
+    Ok(((time.dwHighDateTime as u64) << 32) | (time.dwLowDateTime as u64))
+}
+
+pub fn deletion_filetime(item: &TrashItem) -> Result<u64, Error> {
+    ensure_com_initialized()?;
+    let item = item_in_bin(&recycle_bin()?, &item.id)?;
+    unsafe { get_date_deleted(&item) }
 }
 
 struct CoInitializer {}
