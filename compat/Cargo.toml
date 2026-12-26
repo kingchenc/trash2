@@ -1,0 +1,17 @@
+# A program written for `trash` 5.4.2, built with trash2. All that is changed in it is the
+# line of the dependency. .github/compat.sh builds it with both.
+[package]
+name = "compat"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[features]
+default = ["freedesktop"]
+freedesktop = ["trash/default"]
+portal = ["trash/portal"]
+
+[dependencies]
+trash = { package = "trash2", path = "..", default-features = false }
+
+[workspace]

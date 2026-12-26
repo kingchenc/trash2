@@ -1,4 +1,4 @@
-/// Simple CLI that calls `trash::delete`.
+/// Simple CLI that calls `trash2::delete`.
 ///
 /// Usage: trash delete <path>
 ///
@@ -11,7 +11,7 @@ fn main() {
         eprintln!("Usage: trash delete <path>");
         std::process::exit(2);
     }
-    match trash::delete(&args[2]) {
+    match trash2::delete(&args[2]) {
         Ok(()) => {}
         Err(e) => {
             eprintln!("Error: {e:?}");

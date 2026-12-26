@@ -11,7 +11,7 @@ fn main() {
     all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android"), feature = "freedesktop")
 ))]
 fn main() {
-    let trash_items = trash::os_limited::list().unwrap();
+    let trash_items = trash2::os_limited::list().unwrap();
 
     let long_time_ago = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(42 * 24);
     let old_count = trash_items

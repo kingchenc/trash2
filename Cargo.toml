@@ -1,12 +1,15 @@
 [package]
-name = "trash"
-version = "5.4.2"
-authors = ["Artur Kovacs <kovacs.artur.barnabas@gmail.com>"]
+name = "trash2"
+version = "5.5.0"
+authors = ["Artur Kovacs <kovacs.artur.barnabas@gmail.com>", "kingchenc"]
 license = "MIT"
 readme = "README.md"
-description = "Unmaintained Rust library for moving files and folders to the Trash or Recycle Bin"
-keywords = ["remove", "trash", "rubbish", "recycle", "bin"]
-repository = "https://github.com/Byron/trash-rs"
+description = "The maintained successor of trash: moves files and folders to the recycle bin on Windows, Linux and macOS, lists and restores them on Windows and Linux"
+keywords = ["trash", "recycle-bin", "delete", "undelete", "freedesktop"]
+categories = ["filesystem", "os"]
+homepage = "https://github.com/kingchenc/trash2#readme"
+repository = "https://github.com/kingchenc/trash2"
+documentation = "https://docs.rs/trash2"
 edition = "2021"
 rust-version = "1.87.0"
 include = ["/src", "/examples", "/tests", "/LICENSE.txt", "/README.md", "/CHANGELOG.md"]

@@ -105,7 +105,7 @@ impl TestContainer {
         assert_eq!(code, 0, "setup command exited {code}: {cmd}");
     }
 
-    /// Run `trash::delete` in the container with optional env vars via
+    /// Run `trash2::delete` in the container with optional env vars via
     /// the copied `trash` example binary.
     async fn delete(&self, env_vars: &[&str], path: &str) -> i64 {
         let env_prefix = env_vars.join(" ");

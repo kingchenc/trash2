@@ -52,7 +52,7 @@ mod os_limited {
     #[cfg(all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android")))]
     use std::{ffi::OsStr, os::unix::ffi::OsStringExt};
 
-    use crate as trash;
+    use crate as trash2;
 
     #[test]
     #[serial]
@@ -69,9 +69,9 @@ mod os_limited {
             for path in names.iter() {
                 File::create_new(path).unwrap();
             }
-            trash::delete_all(&names).unwrap();
+            trash2::delete_all(&names).unwrap();
         }
-        let items = trash::os_limited::list().unwrap();
+        let items = trash2::os_limited::list().unwrap();
         let items: HashMap<_, Vec<_>> = items
             .into_iter()
             .filter(|x| x.name.as_encoded_bytes().starts_with(file_name_prefix.as_bytes()))
@@ -109,7 +109,7 @@ mod os_limited {
 
         // Let's try to purge all the items we just created but ignore any errors
         // as this test should succeed as long as `list` works properly.
-        let _ = trash::os_limited::purge_all(items.iter().flat_map(|(_name, item)| item));
+        let _ = trash2::os_limited::purge_all(items.values().flatten());
     }
 
     #[cfg(all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android")))]
@@ -124,21 +124,21 @@ mod os_limited {
         // Delete, list, and remove file with an invalid UTF8 name
         // Listing items is already exhaustively checked above, so this test is mainly concerned
         // with checking that listing non-Unicode names does not panic
-        trash::delete(&name).unwrap();
-        let item = trash::os_limited::list().unwrap().into_iter().find(|item| item.name == name).unwrap();
-        let _ = trash::os_limited::purge_all([item]);
+        trash2::delete(&name).unwrap();
+        let item = trash2::os_limited::list().unwrap().into_iter().find(|item| item.name == name).unwrap();
+        let _ = trash2::os_limited::purge_all([item]);
     }
 
     #[test]
     fn purge_empty() {
         init_logging();
-        trash::os_limited::purge_all::<Vec<trash::TrashItem>>(vec![]).unwrap();
+        trash2::os_limited::purge_all::<Vec<trash2::TrashItem>>(vec![]).unwrap();
     }
 
     #[test]
     fn restore_empty() {
         init_logging();
-        trash::os_limited::restore_all(vec![]).unwrap();
+        trash2::os_limited::restore_all(vec![]).unwrap();
     }
 
     #[test]
@@ -153,18 +153,18 @@ mod os_limited {
             for path in names.iter() {
                 File::create_new(path).unwrap();
             }
-            trash::delete_all(&names).unwrap();
+            trash2::delete_all(&names).unwrap();
         }
 
         // Collect it because we need the exact number of items gathered.
-        let targets: Vec<_> = trash::os_limited::list()
+        let targets: Vec<_> = trash2::os_limited::list()
             .unwrap()
             .into_iter()
             .filter(|x| x.name.as_encoded_bytes().starts_with(file_name_prefix.as_bytes()))
             .collect();
         assert_eq!(targets.len(), batches * files_per_batch);
-        trash::os_limited::purge_all(targets).unwrap();
-        let remaining = trash::os_limited::list()
+        trash2::os_limited::purge_all(targets).unwrap();
+        let remaining = trash2::os_limited::list()
             .unwrap()
             .into_iter()
             .filter(|x| x.name.as_encoded_bytes().starts_with(file_name_prefix.as_bytes()))
@@ -182,17 +182,17 @@ mod os_limited {
         for path in names.iter() {
             File::create_new(path).unwrap();
         }
-        trash::delete_all(&names).unwrap();
+        trash2::delete_all(&names).unwrap();
 
         // Collect it because we need the exact number of items gathered.
-        let targets: Vec<_> = trash::os_limited::list()
+        let targets: Vec<_> = trash2::os_limited::list()
             .unwrap()
             .into_iter()
             .filter(|x| x.name.as_encoded_bytes().starts_with(file_name_prefix.as_bytes()))
             .collect();
         assert_eq!(targets.len(), file_count);
-        trash::os_limited::restore_all(targets).unwrap();
-        let remaining = trash::os_limited::list()
+        trash2::os_limited::restore_all(targets).unwrap();
+        let remaining = trash2::os_limited::list()
             .unwrap()
             .into_iter()
             .filter(|x| x.name.as_encoded_bytes().starts_with(file_name_prefix.as_bytes()))
@@ -228,9 +228,9 @@ mod os_limited {
         for path in names.iter() {
             File::create_new(path).unwrap();
         }
-        trash::delete_all(&names).unwrap();
+        trash2::delete_all(&names).unwrap();
 
-        let targets: Vec<_> = trash::os_limited::list()
+        let targets: Vec<_> = trash2::os_limited::list()
             .unwrap()
             .into_iter()
             .filter(|x| x.name.as_encoded_bytes().starts_with(file_name_prefix.as_bytes()))
@@ -242,11 +242,11 @@ mod os_limited {
         if listed != expected {
             // Three files that differ only in their extension would also be
             // taken for twins of one original, and the restore refused.
-            let _ = trash::os_limited::purge_all(targets);
+            let _ = trash2::os_limited::purge_all(targets);
             panic!("listed names {listed:?}, expected {expected:?}");
         }
 
-        trash::os_limited::restore_all(targets).unwrap();
+        trash2::os_limited::restore_all(targets).unwrap();
         let mut missing = Vec::new();
         for path in names.iter() {
             if !std::path::Path::new(&path).is_file() {
@@ -268,20 +268,20 @@ mod os_limited {
         for path in names.iter() {
             File::create_new(path).unwrap();
         }
-        trash::delete_all(&names).unwrap();
+        trash2::delete_all(&names).unwrap();
         for path in names.iter().skip(file_count - collision_remaining) {
             File::create_new(path).unwrap();
         }
-        let mut targets: Vec<_> = trash::os_limited::list()
+        let mut targets: Vec<_> = trash2::os_limited::list()
             .unwrap()
             .into_iter()
             .filter(|x| x.name.as_encoded_bytes().starts_with(file_name_prefix.as_bytes()))
             .collect();
         targets.sort_by(|a, b| a.name.cmp(&b.name));
         assert_eq!(targets.len(), file_count);
-        let remaining_count = match trash::os_limited::restore_all(targets) {
-            Err(trash::Error::RestoreCollision { remaining_items, .. }) => {
-                let contains = |v: &Vec<trash::TrashItem>, name: &String| {
+        let remaining_count = match trash2::os_limited::restore_all(targets) {
+            Err(trash2::Error::RestoreCollision { remaining_items, .. }) => {
+                let contains = |v: &Vec<trash2::TrashItem>, name: &String| {
                     for curr in v.iter() {
                         if curr.name.as_encoded_bytes() == name.as_bytes() {
                             return true;
@@ -299,16 +299,16 @@ mod os_limited {
                 for path in names.iter() {
                     std::fs::remove_file(path).ok();
                 }
-                panic!("restore_all was expected to return `trash::ErrorKind::RestoreCollision` but did not.");
+                panic!("restore_all was expected to return `trash2::ErrorKind::RestoreCollision` but did not.");
             }
         };
-        let remaining = trash::os_limited::list()
+        let remaining = trash2::os_limited::list()
             .unwrap()
             .into_iter()
             .filter(|x| x.name.as_encoded_bytes().starts_with(file_name_prefix.as_bytes()))
             .collect::<Vec<_>>();
         assert_eq!(remaining.len(), remaining_count);
-        trash::os_limited::purge_all(remaining).unwrap();
+        trash2::os_limited::purge_all(remaining).unwrap();
         for path in names.iter() {
             // This will obviously fail on the items that both didn't collide and weren't restored.
             std::fs::remove_file(path).ok();
@@ -325,25 +325,25 @@ mod os_limited {
         for path in names.iter() {
             File::create_new(path).unwrap();
         }
-        trash::delete_all(&names).unwrap();
+        trash2::delete_all(&names).unwrap();
 
         let twin_name = &names[1];
         File::create_new(twin_name).unwrap();
-        trash::delete(twin_name).unwrap();
+        trash2::delete(twin_name).unwrap();
 
-        let mut targets: Vec<_> = trash::os_limited::list()
+        let mut targets: Vec<_> = trash2::os_limited::list()
             .unwrap()
             .into_iter()
             .filter(|x| x.name.as_encoded_bytes().starts_with(file_name_prefix.as_bytes()))
             .collect();
         targets.sort_by(|a, b| a.name.cmp(&b.name));
         assert_eq!(targets.len(), file_count + 1); // plus one for one of the twins
-        match trash::os_limited::restore_all(targets) {
-            Err(trash::Error::RestoreTwins { path, items }) => {
+        match trash2::os_limited::restore_all(targets) {
+            Err(trash2::Error::RestoreTwins { path, items }) => {
                 assert_eq!(path.file_name().unwrap().to_str().unwrap(), twin_name);
-                trash::os_limited::purge_all(items).unwrap();
+                trash2::os_limited::purge_all(items).unwrap();
             }
-            _ => panic!("restore_all was expected to return `trash::ErrorKind::RestoreTwins` but did not."),
+            _ => panic!("restore_all was expected to return `trash2::ErrorKind::RestoreTwins` but did not."),
         }
     }
 
@@ -352,8 +352,8 @@ mod os_limited {
     fn is_empty_matches_list() {
         init_logging();
 
-        let is_empty_list = trash::os_limited::list().unwrap().is_empty();
-        let is_empty = trash::os_limited::is_empty().unwrap();
+        let is_empty_list = trash2::os_limited::list().unwrap().is_empty();
+        let is_empty = trash2::os_limited::is_empty().unwrap();
         assert_eq!(is_empty, is_empty_list, "is_empty() should match empty status from list()");
     }
 }

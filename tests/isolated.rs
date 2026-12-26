@@ -1,4 +1,4 @@
-use trash::delete;
+use trash2::delete;
 
 #[test]
 fn delete_with_empty_path() {

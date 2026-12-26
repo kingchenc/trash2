@@ -1,7 +1,11 @@
 //! Move files and directories to the operating system's Trash or Recycle Bin.
 //!
-//! **This crate is unmaintained.** `5.4.2` is the final planned release. No further fixes,
-//! including security fixes, are planned. The source remains available under the MIT license.
+//! `trash2` is the maintained successor of [`trash`](https://crates.io/crates/trash) and keeps all
+//! of its names. A program that uses `trash` changes one line in its `Cargo.toml` and nothing else:
+//!
+//! ```toml
+//! trash = { package = "trash2", version = "5.5" }
+//! ```
 //!
 //! On Windows and with the Freedesktop backend, `os_limited` also provides functions to list,
 //! inspect, restore, and permanently purge trash entries.
@@ -105,9 +109,9 @@ impl TrashContext {
     ///
     /// ```
     /// use std::fs::File;
-    /// use trash::delete;
+    /// use trash2::delete;
     /// File::create_new("delete_me").unwrap();
-    /// trash::delete("delete_me").unwrap();
+    /// trash2::delete("delete_me").unwrap();
     /// assert!(File::open("delete_me").is_err());
     /// ```
     pub fn delete<T: AsRef<Path>>(&self, path: T) -> Result<(), Error> {
@@ -124,7 +128,7 @@ impl TrashContext {
     ///
     /// ```
     /// use std::fs::File;
-    /// use trash::delete_all;
+    /// use trash2::delete_all;
     /// File::create_new("delete_me_1").unwrap();
     /// File::create_new("delete_me_2").unwrap();
     /// delete_all(&["delete_me_1", "delete_me_2"]).unwrap();
@@ -433,7 +437,7 @@ pub mod os_limited {
     /// # Example
     ///
     /// ```
-    /// use trash::os_limited::list;
+    /// use trash2::os_limited::list;
     /// let trash_items = list().unwrap();
     /// println!("{:#?}", trash_items);
     /// ```
@@ -448,7 +452,7 @@ pub mod os_limited {
     /// # Example
     ///
     /// ```
-    /// use trash::os_limited::is_empty;
+    /// use trash2::os_limited::is_empty;
     /// if is_empty().unwrap_or(true) {
     ///     println!("Trash is empty");
     /// } else {
@@ -468,11 +472,11 @@ pub mod os_limited {
     ///
     /// ```
     /// # #[cfg(all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android"), feature = "freedesktop"))] {
-    /// use trash::os_limited::trash_folders;
+    /// use trash2::os_limited::trash_folders;
     /// let trash_bins = trash_folders()?;
     /// println!("{trash_bins:#?}");
     /// # }
-    /// # Ok::<(), trash::Error>(())
+    /// # Ok::<(), trash2::Error>(())
     /// ```
     #[cfg(all(
         unix,
@@ -491,7 +495,7 @@ pub mod os_limited {
     ///
     /// ```
     /// use std::fs::File;
-    /// use trash::{delete, os_limited::{list, metadata, purge_all}};
+    /// use trash2::{delete, os_limited::{list, metadata, purge_all}};
     ///
     /// let filename = "trash-metadata-example";
     /// File::create_new(filename).unwrap();
@@ -515,7 +519,7 @@ pub mod os_limited {
     ///
     /// ```
     /// use std::fs::File;
-    /// use trash::{delete, os_limited::{list, purge_all}};
+    /// use trash2::{delete, os_limited::{list, purge_all}};
     ///
     /// let filename = "trash-purge_all-example-ownership";
     /// File::create_new(filename).unwrap();
@@ -531,7 +535,7 @@ pub mod os_limited {
     ///
     /// ```
     /// use std::fs::File;
-    /// use trash::{delete, os_limited::{list, purge_all}};
+    /// use trash2::{delete, os_limited::{list, purge_all}};
     ///
     /// let filename = "trash-purge_all-example-reference";
     /// File::create_new(filename).unwrap();
@@ -569,7 +573,7 @@ pub mod os_limited {
     /// Basic usage:
     ///
     /// ```
-    /// use trash::{delete, os_limited::{list, restore_all}};
+    /// use trash2::{delete, os_limited::{list, restore_all}};
     ///
     /// let file = tempfile::Builder::new().prefix("trash-restore-example-")
     ///     .tempfile_in(".").unwrap().into_temp_path();
@@ -583,8 +587,8 @@ pub mod os_limited {
     /// Retry restoring when encountering [`RestoreCollision`] error:
     ///
     /// ```no_run
-    /// use trash::os_limited::{list, restore_all};
-    /// use trash::Error::RestoreCollision;
+    /// use trash2::os_limited::{list, restore_all};
+    /// use trash2::Error::RestoreCollision;
     ///
     /// let items = list().unwrap();
     /// if let Err(RestoreCollision { path, mut remaining_items }) = restore_all(items) {

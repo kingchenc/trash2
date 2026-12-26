@@ -1,0 +1,2 @@
+# The same line ends everywhere: the scripts run in Bash on Windows too.
+* text=auto eol=lf

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use log::trace;
 
 use serial_test::serial;
-use trash::{delete, delete_all};
+use trash2::{delete, delete_all};
 
 mod util {
     use std::sync::atomic::{AtomicI32, Ordering};
@@ -138,7 +138,7 @@ fn create_remove_single_file() {
     // Let's create and remove a single file
     let name = get_unique_name();
     File::create_new(&name).unwrap();
-    trash::delete(&name).unwrap();
+    trash2::delete(&name).unwrap();
     assert!(File::open(&name).is_err());
 }
 
@@ -149,7 +149,7 @@ fn create_remove_single_file_invalid_utf8() {
     use std::ffi::OsStr;
     let name = unsafe { OsStr::from_encoded_bytes_unchecked(&[168]) };
     File::create_new(name).unwrap();
-    trash::delete(name).unwrap();
+    trash2::delete(name).unwrap();
 }
 
 #[test]
@@ -162,7 +162,7 @@ fn recursive_file_deletion() {
     File::create_new(dir1.join("same-name")).unwrap();
     File::create_new(dir2.join("same-name")).unwrap();
 
-    trash::delete(parent_dir.path()).unwrap();
+    trash2::delete(parent_dir.path()).unwrap();
     assert!(!parent_dir.path().exists());
 }
 
@@ -176,7 +176,7 @@ fn recursive_file_with_content_deletion() {
     File::create_new(dir1.join("same-name")).unwrap();
     std::fs::write(dir2.join("same-name"), b"some content").unwrap();
 
-    trash::delete(parent_dir.path()).unwrap();
+    trash2::delete(parent_dir.path()).unwrap();
     assert!(!parent_dir.path().exists());
 }
 
@@ -215,7 +215,7 @@ fn delete_reports_why_an_item_was_refused() {
     std::fs::remove_dir_all(&dir).unwrap();
 
     match result {
-        Err(trash::Error::Os { code, description }) => {
+        Err(trash2::Error::Os { code, description }) => {
             assert!(
                 [COPYENGINE_E_ACCESS_DENIED_SRC, E_ACCESSDENIED].contains(&HRESULT(code)),
                 "unexpected code {:#010x}: {description}",
@@ -303,7 +303,7 @@ fn delete_all_keeps_an_item_too_large_for_the_recycle_bin() {
         receiver.recv_timeout(Duration::from_secs(60)).expect("`delete_all` did not return: a dialog is open?");
 
     assert!(too_large.exists(), "the file was deleted: {result:?}");
-    let recycled_items = trash::os_limited::list().expect("could not list the Recycle Bin");
+    let recycled_items = trash2::os_limited::list().expect("could not list the Recycle Bin");
     let original_parent = dir.path().canonicalize().unwrap();
     for path in [&before, &after] {
         assert!(!path.try_exists().unwrap(), "{path:?} is still at its original path");
@@ -316,7 +316,7 @@ fn delete_all_keeps_an_item_too_large_for_the_recycle_bin() {
         );
     }
     match result {
-        Err(trash::Error::Os { code, description }) => {
+        Err(trash2::Error::Os { code, description }) => {
             assert_eq!(HRESULT(code), COPYENGINE_E_RECYCLE_SIZE_TOO_BIG, "unexpected code: {description}");
             assert!(description.contains("too-large.bin"), "the item is not named: {description}");
             assert!(description.contains("too large for the Recycle Bin"), "the reason is missing: {description}");
@@ -356,7 +356,7 @@ fn delete_keeps_an_item_on_a_network_share() {
     }
     assert!(kept, "the file was deleted: {result:?}");
     match result {
-        Err(trash::Error::Os { code, description }) => {
+        Err(trash2::Error::Os { code, description }) => {
             assert_eq!(HRESULT(code), COPYENGINE_E_RECYCLE_BIN_NOT_FOUND, "unexpected code: {description}");
             assert!(description.contains(&name), "the item is not named: {description}");
             assert!(description.contains("Recycle Bin"), "the reason is missing: {description}");

@@ -6,7 +6,7 @@ fn main() {
 #[cfg(target_os = "macos")]
 fn main() {
     use std::fs::File;
-    use trash::{
+    use trash2::{
         macos::{DeleteMethod, TrashContextExtMacos},
         TrashContext,
     };

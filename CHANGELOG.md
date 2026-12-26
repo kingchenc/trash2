@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 5.5.0
+
+The first release of `trash2`, the maintained successor of `trash`. It goes on from `trash` 5.4.2: every public
+name and signature is the same. In a program that uses `trash`, one line in `Cargo.toml` changes and nothing else:
+
+```toml
+trash = { package = "trash2", version = "5.5" }
+```
+
+### Changed
+
+- The crate is called `trash2`, its library too.
+
+# Changelog of `trash`, up to 5.4.2
+
+What follows is the changelog of the [`trash`](https://github.com/Byron/trash-rs) crate, as it was.
+The numbers in it are those of that project.
+
 ## 5.4.2 (2026-12-13)
 
 This is the final planned release of `trash`. The crate is unmaintained: no further bug fixes, security fixes, or support are planned. Existing releases and the MIT-licensed source remain available.
