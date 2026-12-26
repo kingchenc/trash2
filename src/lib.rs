@@ -546,7 +546,7 @@ pub mod os_limited {
     //! What [`delete_with_info`](crate::delete_with_info) gave can be restored, purged and looked
     //! at. An item is only touched as long as it lies in the trash: once it has left, another file
     //! can get its path there, and that is refused with an error. So is an item on a filesystem
-    //! that does not note when a file came to its folder.
+    //! that does not note when a file came to its folder, as ExFAT and FAT. APFS and HFS+ do.
     //!
     //! There is no `list` and no `is_empty`, because macOS tells no program where something in the
     //! trash was. It can also refuse a program to touch the trash. Then the error says so, and the

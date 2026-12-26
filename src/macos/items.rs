@@ -466,6 +466,24 @@ mod tests {
         }
     }
 
+    /// It cannot be told there whether it is still the same file.
+    #[test]
+    #[serial]
+    fn an_item_whose_filesystem_notes_no_time_is_refused_and_stays() {
+        let disk = Disk::new("ExFAT");
+        let file = disk.root.join("file");
+        fs::write(&file, "content").unwrap();
+        let item = trash(&file);
+        for result in [restore_all([item.clone()]), purge_all([&item]), metadata(&item).map(|_| ())] {
+            match result {
+                Err(Error::Unknown { description }) => assert!(description.contains("does not tell"), "{description}"),
+                other => panic!("expected an error, got {other:?}"),
+            }
+        }
+        assert!(!file.exists());
+        assert_eq!(fs::read_to_string(&item.id).unwrap(), "content");
+    }
+
     #[test]
     #[serial]
     fn a_restore_to_another_volume_is_an_error_and_moves_nothing() {
