@@ -1,0 +1,37 @@
+name: No machine
+
+# Starts the jobs of a run again that GitHub had no machine for. It works from main alone:
+# GitHub takes a workflow with this trigger from nowhere else.
+on:
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+
+permissions: {}
+
+env:
+  # The name git gives a first branch: where none is set, it asks for one at each checkout.
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+
+jobs:
+  again:
+    name: start again
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # to start jobs again
+      contents: read
+    steps:
+      # That of main, whatever the run was for.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - name: Start again what got no machine
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+        run: bash .github/no-machine.sh "$RUN"

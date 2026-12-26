@@ -265,6 +265,8 @@ jobs:
         run: bash .github/crates.sh check
       - name: The script knows what crates.io says
         run: bash .github/crates.test.sh
+      - name: The script knows a job without a machine from a failed one
+        run: bash .github/no-machine.test.sh
 
   deny:
     name: cargo-deny (dependencies)

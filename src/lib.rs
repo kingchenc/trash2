@@ -4,7 +4,7 @@
 //! of its names. A program that uses `trash` changes one line in its `Cargo.toml` and nothing else:
 //!
 //! ```toml
-//! trash = { package = "trash2", version = "5.5" }
+//! trash = { package = "trash2", version = "5.6" }
 //! ```
 //!
 //! On Windows and with the Freedesktop backend, `os_limited` also provides functions to list,
@@ -97,13 +97,19 @@ use macos as platform;
 pub const DEFAULT_TRASH_CTX: TrashContext = TrashContext::new();
 
 /// The examples of the README are built with those of the documentation, tests/readme.rs runs the
-/// one that restores. That is what the portal cannot.
+/// one that restores. That is what the portal cannot. macOS can, but has no `list`, which another
+/// one shows.
 #[cfg(all(
     doctest,
     any(
         target_os = "windows",
-        target_os = "macos",
-        all(unix, not(target_os = "ios"), not(target_os = "android"), feature = "freedesktop")
+        all(
+            unix,
+            not(target_os = "macos"),
+            not(target_os = "ios"),
+            not(target_os = "android"),
+            feature = "freedesktop"
+        )
     )
 ))]
 #[doc = include_str!("../README.md")]
