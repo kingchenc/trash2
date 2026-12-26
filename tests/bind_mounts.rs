@@ -281,15 +281,18 @@ fn nothing_is_moved_out_of_a_read_only_mount() {
 #[serial]
 fn nothing_is_restored_out_of_a_read_only_mount() {
     let disk = Disk::new("ext4");
-    let file = disk.file("docs/file");
-    trash2::delete(&file).unwrap();
+    let (file, folder) = (disk.file("docs/file"), disk.docs.join("folder"));
+    fs::create_dir(&folder).unwrap();
+    trash2::delete_all([&file, &folder]).unwrap();
     disk.sh("mount -o remount,bind,ro 'my home'");
-    match os_limited::restore_all(disk.trashed()) {
-        Err(Error::FileSystem { source, .. }) => assert_eq!(source.kind(), ErrorKind::CrossesDevices),
-        other => panic!("expected a refusal, got {other:?}"),
+    for item in disk.trashed() {
+        match os_limited::restore_all([item]) {
+            Err(Error::FileSystem { source, .. }) => assert_eq!(source.kind(), ErrorKind::ReadOnlyFilesystem),
+            other => panic!("expected a refusal, got {other:?}"),
+        }
     }
     assert!(is_empty(&disk.docs), "nothing may pass for the restored item");
-    assert_eq!(disk.trashed().len(), 1);
+    assert_eq!(disk.trashed().len(), 2);
     assert_eq!(fs::read(disk.home_trash().join("files/file")).unwrap(), CONTENT);
 }
 
@@ -348,12 +351,11 @@ fn a_mount_point_is_refused_and_what_holds_one_is_not_moved_away_from_it() {
     assert_eq!(fs::read(disk.docs.join("folder/mounted/file")).unwrap(), CONTENT);
 }
 
-/// When the common mount has gone in the meantime, the file stays in the trash, whole, and
-/// nothing is left where it should have come. With the mount back it can be restored.
+/// When the common mount has gone in the meantime, it comes back by copy.
 #[test]
 #[ignore = "mounts filesystems: needs root and a mount namespace"]
 #[serial]
-fn a_restore_that_cannot_be_done_changes_nothing() {
+fn a_restore_does_not_need_the_common_mount() {
     let disk = Disk::new("ext4");
     let (file, folder) = (disk.file("docs/file"), disk.docs.join("folder"));
     fs::create_dir(&folder).unwrap();
@@ -361,20 +363,11 @@ fn a_restore_that_cannot_be_done_changes_nothing() {
     assert!(is_empty(&disk.docs));
 
     disk.sh("umount persist");
-    for item in disk.trashed() {
-        match os_limited::restore_all([item]) {
-            Err(Error::FileSystem { source, .. }) => assert_eq!(source.kind(), ErrorKind::CrossesDevices),
-            other => panic!("expected a refusal, got {other:?}"),
-        }
-    }
-    assert!(is_empty(&disk.docs), "nothing may pass for the restored item");
-    assert_eq!(fs::read(disk.home_trash().join("files/file")).unwrap(), CONTENT);
-    assert_eq!(disk.trashed().len(), 2);
-
-    disk.sh("mount \"$(losetup --associated disk --noheadings --output NAME)\" persist");
     os_limited::restore_all(disk.trashed()).unwrap();
     assert_eq!(fs::read(&file).unwrap(), CONTENT);
     assert!(folder.is_dir());
+    assert_eq!(fs::read_dir(&disk.docs).unwrap().count(), 2, "nothing else is left there");
+    assert_eq!(disk.trashed(), []);
 }
 
 /// The folder may be gone when its file is restored; it is made again.

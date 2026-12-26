@@ -318,7 +318,7 @@ async fn trash_falls_back_to_home_when_mount_root_is_not_writable() {
 #[tokio::test]
 #[ignore = "requires a working Docker daemon and privileged containers"]
 #[serial]
-async fn trash_leaves_symlinks_in_place_when_home_trash_is_on_another_filesystem() {
+async fn trash_moves_symlinks_as_symlinks_when_home_trash_is_on_another_filesystem() {
     let c = TestContainer::start().await;
 
     c.exec_ok(
@@ -338,17 +338,12 @@ async fn trash_leaves_symlinks_in_place_when_home_trash_is_on_another_filesystem
         let code = c
             .exec_cmd(&format!("runuser -u nobody -- env HOME=/home/u XDG_DATA_HOME= {HELPER_PATH} delete {source}"))
             .await;
-        assert_eq!(code, 1, "{link}: cross-filesystem trashing should fail");
-        c.exec_ok(&format!("readlink {source} | grep -Fxq {target}")).await;
+        assert_eq!(code, 0, "{link}: delete should move the link to the home trash");
+        let in_trash = format!("/home/u/.local/share/Trash/files/{link}");
+        c.exec_ok(&format!("test ! -L {source} && readlink {in_trash} | grep -Fxq {target}")).await;
     }
 
     c.exec_ok("grep -Fxq 'original contents' /volume/source/target-file && test -d /volume/source/target-dir").await;
-    let trash = "/home/u/.local/share/Trash";
-    c.exec_ok(&format!(
-        "test -d {trash}/files && test -d {trash}/info && \
-         test -z \"$(ls -A {trash}/files)\" && test -z \"$(ls -A {trash}/info)\""
-    ))
-    .await;
 }
 
 /// A regular file at the per-UID trash path causes AlreadyExists, not

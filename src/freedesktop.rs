@@ -26,6 +26,10 @@ use crate::{Error, TrashContext, TrashItem, TrashItemMetadata, TrashItemSize};
 #[cfg(target_os = "linux")]
 #[path = "common_mount.rs"]
 mod common_mount;
+#[path = "copy.rs"]
+mod copy;
+
+use copy::{move_by_copy, CopyError};
 
 type FsError = (PathBuf, std::io::Error);
 
@@ -432,10 +436,19 @@ where
             let remaining: Vec<_> = std::iter::once(item).chain(iter).collect();
             return Err(Error::RestoreCollision { path: original_path, remaining_items: remaining });
         }
-        if let Err(e) = rename_across_mounts(&file, &original_path) {
-            // What was made above to keep the place must not pass for the restored item.
-            remove_placeholder(&original_path);
-            return Err(fs_error(&file, e));
+        let restored = match rename_across_mounts(&file, &original_path) {
+            Err(e) if e.kind() == ErrorKind::CrossesDevices => move_by_copy(&file, &original_path),
+            renamed => renamed.map_err(|e| CopyError::NotMoved((file.clone(), e))),
+        };
+        match restored {
+            Ok(()) => {}
+            Err(CopyError::NotMoved((path, e))) => {
+                // What was made above to keep the place must not pass for the restored item.
+                remove_placeholder(&original_path);
+                return Err(fs_error(path, e));
+            }
+            // The item is back. What is left of it in the trash stays listed, to be purged.
+            Err(CopyError::SourceLeft((path, e))) => return Err(fs_error(path, e)),
         }
         std::fs::remove_file(info_file).map_err(|e| fs_error(info_file, e))?;
     }
@@ -468,6 +481,7 @@ fn remove_placeholder(path: &Path) {
         Ok(metadata) if metadata.is_dir() => fs::remove_dir(path),
         Ok(metadata) if metadata.is_file() && metadata.len() == 0 => fs::remove_file(path),
         Ok(_) => return,
+        Err(error) if error.kind() == ErrorKind::NotFound => return,
         Err(error) => Err(error),
     };
     if let Err(error) = removed {
@@ -497,13 +511,13 @@ fn move_to_home_trash_of_same_filesystem(src: &Path, home_trash: &Path, mounts: 
             .open_through_one(src_folder, &files_folder)
             .ok_or_else(|| (files_folder.clone(), std::io::Error::from(ErrorKind::CrossesDevices)))?;
         move_to_trash_by(src, home_trash, None, |src, dst| {
-            try_creating_placeholders(src, dst)?;
+            create_placeholder(src, dst)?;
             let (Some(from), Some(to)) = (src.file_name(), dst.file_name()) else {
-                return Err((src.to_owned(), ErrorKind::InvalidInput.into()));
+                return Err(MoveError::Failed((src.to_owned(), ErrorKind::InvalidInput.into())));
             };
             one_mount.rename(from, to).map_err(|e| {
                 remove_placeholder(dst);
-                (src.to_owned(), e)
+                MoveError::Failed((src.to_owned(), e))
             })
         })
     });
@@ -572,16 +586,24 @@ fn move_to_trash(
     trash_folder: impl AsRef<Path>,
     relative_to: Option<&Path>,
 ) -> Result<(), FsError> {
-    move_to_trash_by(src, trash_folder, relative_to, |src, dst| move_items_no_replace(src, dst))
+    move_to_trash_by(src, trash_folder, relative_to, move_item_no_replace)
 }
 
-/// `move_item` moves the source to a place in the trash. An `AlreadyExists` error of it means that
-/// the place is taken, and the next one is tried.
+enum MoveError {
+    /// The place is taken; another one may be free.
+    NameTaken,
+    /// The source is as it was, and nothing is left at the place in the trash.
+    Failed(FsError),
+    /// The trash has the whole item, and a part of the source is still there.
+    SourceLeft(FsError),
+}
+
+/// `move_item` moves the source to a place in the trash.
 fn move_to_trash_by(
     src: impl AsRef<Path>,
     trash_folder: impl AsRef<Path>,
     relative_to: Option<&Path>,
-    move_item: impl Fn(&Path, &Path) -> Result<(), FsError>,
+    move_item: impl Fn(&Path, &Path) -> Result<(), MoveError>,
 ) -> Result<(), FsError> {
     let src = src.as_ref();
     let original_path = match relative_to {
@@ -660,16 +682,19 @@ fn move_to_trash_by(
         }
         let path = files_folder.join(&in_trash_name);
         match move_item(src, &path) {
-            Err((path, error)) => {
-                debug!("Failed moving item to the trash (this is usually OK). {:?}", error);
+            // The trash has the only whole copy now: it stays listed, and can be restored.
+            Err(MoveError::SourceLeft(error)) => return Err(error),
+            Err(error @ (MoveError::NameTaken | MoveError::Failed(_))) => {
                 // Try to delete the info file
                 if let Err(info_err) = std::fs::remove_file(info_file_path) {
                     warn!("Created the trash info file, then failed to move the item to the trash. So far it's OK, but then failed remove the initial info file. There's either a bug in this program or another faulty program is manupulating the Trash. The error was: {:?}", info_err);
                 }
-                if error.kind() == std::io::ErrorKind::AlreadyExists {
-                    continue;
-                } else {
-                    return Err((path, error));
+                match error {
+                    MoveError::Failed(error) => {
+                        debug!("Failed moving item to the trash (this is usually OK). {:?}", error);
+                        return Err(error);
+                    }
+                    _ => continue,
                 }
             }
             Ok(_) => {
@@ -682,79 +707,40 @@ fn move_to_trash_by(
     Ok(())
 }
 
-/// An error may mean that a collision was found.
-fn move_items_no_replace(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> Result<(), FsError> {
-    let src = src.as_ref();
-    let dst = dst.as_ref();
-
-    let file_type = try_creating_placeholders(src, dst)?;
-
+fn move_item_no_replace(src: &Path, dst: &Path) -> Result<(), MoveError> {
+    create_placeholder(src, dst)?;
     // Try to rename first (fastest option for same filesystem)
     let Err(e) = std::fs::rename(src, dst) else { return Ok(()) };
-
-    let needs_cross_device_copy = e.kind() == ErrorKind::CrossesDevices;
-    if !needs_cross_device_copy {
-        remove_placeholder(dst);
-        return Err((src.to_owned(), e));
-    }
-    if file_type.is_symlink() {
-        // Copying a symlink this way would copy its target instead of the link.
-        remove_placeholder(dst);
-        return Err((src.to_owned(), e));
-    }
-
-    debug!("Cross-device move detected, falling back to copy+delete for {:?}", src);
-
-    if file_type.is_dir() {
-        copy_dir_all(src, dst)?;
-        std::fs::remove_dir_all(src).map_err(|e| (src.to_owned(), e))?;
+    let result = if e.kind() == ErrorKind::CrossesDevices {
+        debug!("Cross-device move detected, falling back to copy+delete for {:?}", src);
+        move_by_copy(src, dst)
     } else {
-        std::fs::copy(src, dst).map_err(|e| (src.to_owned(), e))?;
-        std::fs::remove_file(src).map_err(|e| (src.to_owned(), e))?;
-    }
-
-    Ok(())
+        Err(CopyError::NotMoved((src.to_owned(), e)))
+    };
+    result.map_err(|error| match error {
+        CopyError::NotMoved(error) => {
+            remove_placeholder(dst);
+            MoveError::Failed(error)
+        }
+        CopyError::SourceLeft(error) => MoveError::SourceLeft(error),
+    })
 }
 
-fn try_creating_placeholders(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> Result<fs::FileType, FsError> {
-    let src = src.as_ref();
-    let dst = dst.as_ref();
-    let file_type = src.symlink_metadata().map_err(|e| (src.to_owned(), e))?.file_type();
-    if file_type.is_dir() {
+/// Keeps the place `dst` for `src` by an empty file or, for a folder, an empty folder. A rename
+/// replaces it.
+fn create_placeholder(src: &Path, dst: &Path) -> Result<(), MoveError> {
+    let metadata = src.symlink_metadata().map_err(|e| MoveError::Failed((src.to_owned(), e)))?;
+    let created = if metadata.is_dir() {
         // NOTE create_dir fails if the directory already exists
-        std::fs::create_dir(dst).map_err(|e| (dst.to_owned(), e))?;
+        std::fs::create_dir(dst)
     } else {
         // Symlink or file
-        OpenOptions::new().create_new(true).write(true).open(dst).map_err(|e| (dst.to_owned(), e))?;
-    }
-    Ok(file_type)
-}
-
-/// Helper function to recursively copy a directory
-fn copy_dir_all(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> Result<(), FsError> {
-    let src = src.as_ref();
-    let dst = dst.as_ref();
-
-    std::fs::create_dir_all(dst).map_err(|e| (dst.to_owned(), e))?;
-
-    for entry in std::fs::read_dir(src).map_err(|e| (src.to_owned(), e))? {
-        let entry = entry.map_err(|e| (src.to_owned(), e))?;
-        let file_type = entry.file_type().map_err(|e| (entry.path(), e))?;
-        let src_path = entry.path();
-        let dst_path = dst.join(entry.file_name());
-
-        if file_type.is_dir() {
-            copy_dir_all(&src_path, &dst_path)?;
-        } else if file_type.is_symlink() {
-            // Handle symlinks by copying the symlink itself, not the target
-            let target = std::fs::read_link(&src_path).map_err(|e| (src_path.clone(), e))?;
-            std::os::unix::fs::symlink(&target, &dst_path).map_err(|e| (dst_path.clone(), e))?;
-        } else {
-            std::fs::copy(&src_path, &dst_path).map_err(|e| (src_path.clone(), e))?;
-        }
-    }
-
-    Ok(())
+        OpenOptions::new().create_new(true).write(true).open(dst).map(|_| ())
+    };
+    created.map_err(|e| match e.kind() {
+        ErrorKind::AlreadyExists => MoveError::NameTaken,
+        _ => MoveError::Failed((dst.to_owned(), e)),
+    })
 }
 
 fn decode_uri_path(path: impl AsRef<Path>) -> PathBuf {
