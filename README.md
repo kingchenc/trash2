@@ -80,6 +80,22 @@ Features of `trash` that you have switched on or off stay as they are.
 - **Linux, BSD**: the [FreeDesktop trash](https://specifications.freedesktop.org/trash-spec/trashspec-1.0.html) that GNOME, KDE and Xfce use too. In a Flatpak, take the feature `portal`: it can only move things to the trash.
 - **macOS**: through Finder, or through `NSFileManager`, which is faster and needs no permission. Apple gives programs no way to list or restore what is in the trash.
 
+## Protected paths
+
+You say what must never go into the trash, by its path or by a check of your own. A folder that holds it is refused too, before anything is moved. Nothing is protected by default.
+
+```rust,no_run
+use trash2::TrashContext;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let trash = TrashContext::new()
+        .protect_paths(["accounts/2026"])?
+        .protect_by(|path| path.extension().is_some_and(|extension| extension == "key"));
+    trash.delete("accounts")?; // Err(GuardedError::Protected { .. })
+    Ok(())
+}
+```
+
 ## Features
 
 | Feature | On by default | What it is for |

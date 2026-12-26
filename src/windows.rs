@@ -150,6 +150,11 @@ fn to_shell_parsing_name(path: &Path) -> Result<OsString, Error> {
     Ok(out)
 }
 
+/// A canonical path without its `\\?\`, if it means the same then.
+pub fn ordinary_path(path: &Path) -> Option<PathBuf> {
+    to_shell_parsing_name(path).ok().map(PathBuf::from)
+}
+
 fn is_ordinary_path_component(name: &OsStr) -> bool {
     let name = name.as_encoded_bytes();
     // Ordinary parsing can trim a final dot/space or interpret `:` as a stream separator.

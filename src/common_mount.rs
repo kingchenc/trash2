@@ -57,6 +57,18 @@ impl Mounts {
         self.0.iter().any(|mount| mount.mount_point.starts_with(path))
     }
 
+    /// Whether `place` lies below `folder` on their filesystem. By their paths it need not look
+    /// like that, if a mount shows only a part of the folder elsewhere. The paths have to be canonical.
+    pub fn is_seen_below(&self, place: &Path, folder: &Path) -> bool {
+        let within = |path: &Path| self.within_filesystem(path, Folder::open(path).ok()?.mount);
+        match (within(place), within(folder)) {
+            (Some((filesystem, place)), Some((other_filesystem, folder))) => {
+                filesystem == other_filesystem && place != folder && place.starts_with(folder)
+            }
+            _ => false,
+        }
+    }
+
     /// Opens both folders through one mount, if there is one that shows them both.
     /// The paths have to be canonical.
     pub fn open_through_one(&self, from: &Path, to: &Path) -> Option<OneMount> {

@@ -404,6 +404,31 @@ fn a_folder_that_holds_a_mount_is_not_copied_away() {
     );
 }
 
+/// A protected folder is seen through a bind mount, and what holds it on the disk is to go: by
+/// their paths the one is not in the other.
+#[test]
+#[ignore = "mounts filesystems: needs root and a mount namespace"]
+#[serial]
+fn a_bind_mount_does_not_lead_around_what_is_protected() {
+    let disk = Disk::new("ext4");
+    disk.sh("mkdir -p persist/all/kept 'my home/kept' && mount --bind persist/all/kept 'my home/kept'");
+    disk.sh("echo content > 'my home/kept/file' && mkdir persist/beside");
+    for protected in ["my home/kept", "my home/kept/file"] {
+        let trash = trash2::TrashContext::new().protect_paths([disk.dir.join(protected)]).unwrap();
+        for path in ["persist/all/kept", "persist/all"] {
+            match trash.delete(disk.dir.join(path)) {
+                Err(trash2::GuardedError::Protected { protected: because, .. }) => {
+                    assert_eq!(because, disk.dir.join(protected));
+                }
+                other => panic!("{path} was not refused: {other:?}"),
+            }
+        }
+        disk.sh("test -f persist/all/kept/file");
+    }
+    let trash = trash2::TrashContext::new().protect_paths([disk.dir.join("my home/kept")]).unwrap();
+    trash.delete(disk.dir.join("persist/beside")).unwrap();
+}
+
 /// A user who may not go through the common mount has the trash of the mount, as before; one who
 /// may has the home trash, without any right to list the folders on the way.
 #[test]

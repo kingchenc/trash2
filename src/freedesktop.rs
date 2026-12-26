@@ -25,7 +25,7 @@ use crate::{Error, TrashContext, TrashItem, TrashItemMetadata, TrashItemSize, Tr
 
 #[cfg(target_os = "linux")]
 #[path = "common_mount.rs"]
-mod common_mount;
+pub mod common_mount;
 #[path = "copy.rs"]
 mod copy;
 

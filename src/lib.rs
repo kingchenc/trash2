@@ -42,6 +42,9 @@ use std::{env::current_dir, error};
 
 use log::trace;
 
+mod guard;
+pub use guard::{GuardedContext, GuardedError};
+
 #[cfg(test)]
 pub mod tests;
 
