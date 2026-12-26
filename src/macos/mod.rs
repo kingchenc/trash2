@@ -1,17 +1,18 @@
 use std::{
     borrow::Cow,
-    ffi::{CStr, CString},
-    os::unix::ffi::OsStrExt,
+    ffi::{CStr, CString, OsStr},
+    os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::{Path, PathBuf},
     process::Command,
     ptr::NonNull,
+    time::SystemTime,
 };
 
-use log::trace;
+use log::{trace, warn};
 use objc2::{msg_send, rc::Retained, ClassType};
 use objc2_foundation::{NSFileManager, NSURL};
 
-use crate::{into_unknown, Error, TrashContext};
+use crate::{into_unknown, Error, TrashContext, TrashItem, Trashed};
 
 #[derive(Copy, Clone, Debug)]
 /// There are 2 ways to trash files: via the ≝Finder app or via the OS NsFileManager call
@@ -85,6 +86,156 @@ impl TrashContext {
             DeleteMethod::NsFileManager => delete_using_file_mgr(&full_paths),
         }
     }
+
+    pub(crate) fn delete_all_canonicalized_with_info(&self, full_paths: Vec<PathBuf>) -> Result<Vec<Trashed>, Error> {
+        let originals = full_paths.into_iter().map(Original::new).collect::<Vec<_>>();
+        match self.platform_specific.delete_method {
+            DeleteMethod::Finder => delete_using_finder_with_info(&originals),
+            DeleteMethod::NsFileManager => delete_using_file_mgr_with_info(&originals),
+        }
+    }
+}
+
+/// A file before it is trashed. It stays the same file in the trash, under whatever name.
+struct Original {
+    path: PathBuf,
+    /// Its device and inode, if it was there.
+    file: Option<(u64, u64)>,
+}
+
+impl Original {
+    fn new(path: PathBuf) -> Self {
+        let file = path.symlink_metadata().ok().map(|metadata| (metadata.dev(), metadata.ino()));
+        Self { path, file }
+    }
+
+    fn has_gone(&self) -> bool {
+        let is_missing = |error: std::io::Error| error.kind() == std::io::ErrorKind::NotFound;
+        self.file.is_some() && self.path.symlink_metadata().is_err_and(is_missing)
+    }
+
+    /// The item at `in_trash`, unless another file is there. To look at it can be forbidden to
+    /// us; then the word of the system counts.
+    fn trashed_as(&self, in_trash: PathBuf) -> Option<TrashItem> {
+        if in_trash.symlink_metadata().is_ok_and(|metadata| Some((metadata.dev(), metadata.ino())) != self.file) {
+            warn!("{:?} is said to be {in_trash:?}, which is another file", self.path);
+            return None;
+        }
+        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+        Some(TrashItem {
+            id: in_trash.into(),
+            name: self.path.file_name().unwrap_or_default().to_owned(),
+            original_parent: self.path.parent().unwrap_or(Path::new("/")).to_owned(),
+            time_deleted: now.map_or(-1, |since| since.as_secs() as i64),
+        })
+    }
+}
+
+fn delete_using_file_mgr_with_info(originals: &[Original]) -> Result<Vec<Trashed>, Error> {
+    // Reject an unrepresentable path before trashing any item in the batch.
+    let urls = originals.iter().map(|original| file_manager_url(&original.path)).collect::<Result<Vec<_>, _>>()?;
+    let file_mgr = NSFileManager::defaultManager();
+    let trash = |(original, url): (&Original, Retained<NSURL>)| {
+        let mut in_trash = None;
+        match file_mgr.trashItemAtURL_resultingItemURL_error(&url, Some(&mut in_trash)) {
+            Ok(()) => Ok(in_trash.and_then(|url| url_path(&url)).and_then(|path| original.trashed_as(path))),
+            Err(err) => Err(Error::Unknown {
+                description: format!("While deleting '{:?}', `trashItemAtURL` failed: {err}", original.path),
+            }),
+        }
+    };
+    Ok(originals.iter().zip(urls).map(trash).collect())
+}
+
+/// The path of a file URL, byte for byte.
+fn url_path(url: &NSURL) -> Option<PathBuf> {
+    let mut path = vec![0u8; 4096];
+    let buffer = NonNull::new(path.as_mut_ptr().cast()).unwrap();
+    // SAFETY: `buffer` points to `path.len()` writable bytes.
+    let ok = unsafe { url.getFileSystemRepresentation_maxLength(buffer, path.len()) };
+    let path = CStr::from_bytes_until_nul(&path).ok().filter(|_| ok)?;
+    Some(PathBuf::from(OsStr::from_bytes(path.to_bytes())))
+}
+
+fn delete_using_finder_with_info(originals: &[Original]) -> Result<Vec<Trashed>, Error> {
+    if originals.is_empty() {
+        return Ok(Vec::new());
+    }
+    let script = finder_script_with_info(originals)?;
+    let result = Command::new("osascript").args(["-e", &script]).output().map_err(into_unknown)?;
+    if !result.status.success() {
+        // How far it came is not known, but a file that has gone was moved.
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        let answer = |original: &Original| match original.has_gone() {
+            true => Ok(None),
+            false => Err(finder_error(result.status.code(), &stderr)),
+        };
+        return Ok(originals.iter().map(answer).collect());
+    }
+    let answers = String::from_utf8_lossy(&result.stdout);
+    Ok(finder_answers(&answers, originals))
+}
+
+fn finder_error(code: Option<i32>, message: &str) -> Error {
+    let description = format!("The AppleScript exited with error. stderr: {message}");
+    match code {
+        Some(code) => Error::Os { code, description },
+        None => Error::Unknown { description },
+    }
+}
+
+/// Ends each answer of the script. It hardly stands in a name.
+const END_OF_ANSWER: char = '\u{1e}';
+
+/// Deletes one item after the other. Answers a line with a `+` or a `-` for each, and then for
+/// each its path in the trash, or the number of the error and its words.
+fn finder_script_with_info(originals: &[Original]) -> Result<String, Error> {
+    let posix_files = posix_files(originals.iter().map(|original| original.path.as_path()))?;
+    Ok(format!(
+        r#"set theMarks to ""
+set theAnswers to ""
+tell application "Finder"
+    repeat with theFile in {{ {posix_files} }}
+        try
+            set theTrashed to delete (contents of theFile)
+            set theMarks to theMarks & "+"
+            try
+                set theAnswers to theAnswers & POSIX path of (theTrashed as alias)
+            end try
+        on error theMessage number theNumber
+            set theMarks to theMarks & "-"
+            set theAnswers to theAnswers & theNumber & " " & theMessage
+        end try
+        set theAnswers to theAnswers & (character id {})
+    end repeat
+end tell
+return theMarks & linefeed & theAnswers"#,
+        END_OF_ANSWER as u32
+    ))
+}
+
+fn finder_answers(answers: &str, originals: &[Original]) -> Vec<Trashed> {
+    let (marks, answers) = answers.split_once('\n').unwrap_or((answers, ""));
+    let mut answers: Vec<_> = answers.split(END_OF_ANSWER).collect();
+    // Behind the last one comes the end of the line. If the count is another, a name holds the
+    // sign that ends an answer, and none of them can be told for sure.
+    answers.pop();
+    if answers.len() != originals.len() {
+        answers = vec![""; originals.len()];
+    }
+    let mut marks = marks.chars();
+    let answer = |(original, answer): (&Original, &str)| match marks.next() {
+        Some('+') if answer.is_empty() => Ok(None),
+        // A folder has a slash at its end.
+        Some('+') => Ok(original.trashed_as(PathBuf::from(answer.trim_end_matches('/')))),
+        // Finder can give up waiting for something that is done all the same.
+        _ if original.has_gone() => Ok(None),
+        _ => {
+            let (code, message) = answer.split_once(' ').unwrap_or(("", answer));
+            Err(finder_error(code.parse().ok(), message))
+        }
+    };
+    originals.iter().zip(answers).map(answer).collect()
 }
 
 fn delete_using_file_mgr<P: AsRef<Path>>(full_paths: &[P]) -> Result<(), Error> {
@@ -164,19 +315,21 @@ fn delete_using_finder<P: AsRef<Path>>(full_paths: &[P]) -> Result<(), Error> {
 }
 
 fn finder_script<P: AsRef<Path>>(full_paths: &[P]) -> Result<String, Error> {
+    let posix_files = posix_files(full_paths.iter().map(AsRef::as_ref))?;
+    Ok(format!("tell application \"Finder\" to delete {{ {posix_files} }}"))
+}
+
+fn posix_files<'a>(full_paths: impl Iterator<Item = &'a Path>) -> Result<String, Error> {
     let posix_files = full_paths
-        .iter()
         .map(|path| {
-            let path = path.as_ref();
             let text = path.to_str().ok_or_else(|| Error::ConvertOsString { original: path.as_os_str().to_owned() })?;
             if text.contains('\0') {
                 return Err(nul_in_path(path));
             }
             Ok(format!(r#"POSIX file "{}""#, esc_quote(text)))
         })
-        .collect::<Result<Vec<_>, _>>()?
-        .join(", ");
-    Ok(format!("tell application \"Finder\" to delete {{ {posix_files} }}"))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(posix_files.join(", "))
 }
 
 /// Escapes `"` or `\` with `\` for use in AppleScript text

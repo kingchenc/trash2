@@ -90,7 +90,7 @@ impl Disk {
     /// Deletes a file, finds it in that trash and nowhere else, and gets it back.
     fn goes_there_and_back(&self, file: &Path, trash: &Path) {
         let inode = inode(file);
-        trash2::delete(file).unwrap();
+        let item = trash2::delete_with_info(file).unwrap();
         assert!(!file.exists());
         let in_trash = trash.join("files").join(file.file_name().unwrap());
         assert!(in_trash.exists(), "{in_trash:?} is missing, listed are {:?}", self.trashed());
@@ -99,6 +99,8 @@ impl Disk {
         let items = self.trashed();
         assert_eq!(items.len(), 1, "{items:?}");
         assert_eq!(items[0].original_path(), file);
+        assert_eq!(item.as_ref(), Some(&items[0]));
+        assert_eq!(item.unwrap().original_path(), file);
         os_limited::restore_all(items).unwrap();
         assert_eq!(self::inode(file), inode);
         assert_eq!(self.trashed(), []);

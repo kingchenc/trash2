@@ -1,6 +1,7 @@
 use crate::{
     macos::{
-        file_manager_url, file_url_from_bytes, finder_script, url_preserves_path, DeleteMethod, TrashContextExtMacos,
+        file_manager_url, file_url_from_bytes, finder_answers, finder_script, url_preserves_path, DeleteMethod,
+        Original, TrashContextExtMacos,
     },
     tests::{get_unique_name, init_logging, Place},
     Error, TrashContext,
@@ -40,6 +41,96 @@ fn test_delete_with_ns_file_manager() {
     let path = place.file(get_unique_name());
     trash_ctx.delete(&path).unwrap();
     assert!(File::open(&path).is_err());
+}
+
+/// Both ways name the file itself, and it is moved back under its old name by that alone.
+#[test]
+#[serial]
+fn both_methods_say_where_the_file_is_in_the_trash() {
+    init_logging();
+    for method in [DeleteMethod::Finder, DeleteMethod::NsFileManager] {
+        let mut trash_ctx = TrashContext::default();
+        trash_ctx.set_delete_method(method);
+        let place = Place::new();
+        let name = get_unique_name();
+        let odd = place.file(format!(r#"{name} "quoted" back\slash 100% ü, comma"#));
+        let folder = place.folder(format!("{name}-folder"));
+        fs::write(folder.join("inside"), "in the folder").unwrap();
+        // Two of one name, one after the other.
+        let twin = place.join(format!("{name}-twin"));
+
+        let mut items = Vec::new();
+        for path in [&odd, &folder] {
+            items.push((path.clone(), trash_ctx.delete_with_info(path).unwrap().expect("macOS names it")));
+        }
+        for content in ["first", "second"] {
+            fs::write(&twin, content).unwrap();
+            place.note(&twin);
+            let item = trash_ctx.delete_with_info(&twin).unwrap().expect("macOS names it");
+            assert_eq!(fs::read_to_string(&item.id).unwrap(), content, "{method:?}");
+        }
+
+        for (path, item) in items {
+            assert!(!path.exists());
+            assert_eq!(item.original_path(), path, "{method:?}");
+            fs::rename(&item.id, &path).unwrap();
+        }
+        assert!(odd.is_file());
+        assert_eq!(fs::read_to_string(folder.join("inside")).unwrap(), "in the folder");
+
+        let missing = place.join("missing");
+        let answers = trash_ctx.delete_all_with_info([&missing, &odd]).unwrap();
+        assert!(matches!(answers[..], [Err(_), Ok(Some(_))]), "{method:?}: {answers:?}");
+        assert!(!odd.exists());
+        assert!(trash_ctx.delete_all_with_info::<_, PathBuf>([]).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn answers_of_finder_are_told_apart() {
+    let dir = tempfile::tempdir().unwrap();
+    let here = |name: &str| {
+        let path = dir.path().join(name);
+        File::create_new(&path).unwrap();
+        Original::new(path)
+    };
+    let in_trash = |name: &str| dir.path().join(name).into_os_string();
+    let (kept, unnamed) = (here("kept"), here("unnamed"));
+    // The file itself under another name, as it is in the trash, and a folder.
+    let moved = here("moved");
+    fs::rename(&moved.path, dir.path().join("moved 1")).unwrap();
+    fs::create_dir(dir.path().join("folder")).unwrap();
+    let folder = Original::new(dir.path().join("folder"));
+    // Said to be another file, and given up though it is done.
+    let (wrong, late) = (here("wrong"), here("late"));
+    fs::remove_file(&late.path).unwrap();
+    let missing = Original::new(dir.path().join("missing"));
+
+    let originals = [moved, kept, unnamed, folder, wrong, late, missing];
+    let path = |name: &str| in_trash(name).into_string().unwrap();
+    let said = format!(
+        "+-+++--\n{}\u{1e}-1728 no such\u{1e}\u{1e}{}/\u{1e}{}\u{1e}-1712 timed out\u{1e}-1728 no such\u{1e}\n",
+        path("moved 1"),
+        path("folder"),
+        path("kept")
+    );
+    let answers = finder_answers(&said, &originals);
+    let id = |answer: &Result<Option<crate::TrashItem>, Error>| match answer {
+        Ok(Some(item)) => item.id.clone(),
+        other => panic!("no item: {other:?}"),
+    };
+    assert_eq!(answers.len(), originals.len());
+    assert_eq!(id(&answers[0]), in_trash("moved 1"));
+    assert!(matches!(&answers[1], Err(Error::Os { code: -1728, description }) if description.contains("no such")));
+    assert!(matches!(answers[2], Ok(None)));
+    assert_eq!(id(&answers[3]), in_trash("folder"));
+    assert!(matches!(answers[4], Ok(None)));
+    assert!(matches!(answers[5], Ok(None)));
+    assert!(matches!(answers[6], Err(Error::Os { code: -1728, .. })));
+
+    // One answer too many: what was moved is still told right, but not as what.
+    let answers = finder_answers("+-\na\u{1e}b\u{1e}c\u{1e}\n", &originals[1..3]);
+    assert!(matches!(answers[..], [Ok(None), Err(_)]), "{answers:?}");
 }
 
 #[test]

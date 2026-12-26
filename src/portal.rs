@@ -10,7 +10,7 @@ use rustix::fs::{fstat, open, openat, statat, AtFlags, FileType, Mode, OFlags, S
 use rustix::io::Errno;
 use zbus::proxy;
 
-use crate::{Error, TrashContext};
+use crate::{Error, TrashContext, Trashed};
 
 #[proxy(
     interface = "org.freedesktop.portal.Trash",
@@ -53,22 +53,22 @@ impl TrashContext {
     pub(crate) fn delete_all_canonicalized(&self, full_paths: Vec<PathBuf>) -> Result<(), Error> {
         let proxy = self.platform_specific.proxy()?;
 
-        for path in full_paths {
-            let fd = match open_for_portal(&path) {
-                Ok(fd) => fd,
-                Err(err) => return Err(Error::Unknown { description: err.to_string() }),
-            };
+        full_paths.iter().try_for_each(|path| trash(proxy, path))
+    }
 
-            match proxy.trash_file((&fd).into()) {
-                Ok(code) => match code {
-                    1 => {}
-                    num => return Err(Error::Portal { status_code: Some(num), source: None }),
-                },
-                Err(err) => return Err(Error::Portal { status_code: None, source: Some(err) }),
-            }
-        }
+    /// The portal says whether it trashed the file, and not where that is now.
+    pub(crate) fn delete_all_canonicalized_with_info(&self, full_paths: Vec<PathBuf>) -> Result<Vec<Trashed>, Error> {
+        let proxy = self.platform_specific.proxy()?;
+        Ok(full_paths.iter().map(|path| trash(proxy, path).map(|()| None)).collect())
+    }
+}
 
-        Ok(())
+fn trash(proxy: &TrashProxy<'_>, path: &Path) -> Result<(), Error> {
+    let fd = open_for_portal(path).map_err(|err| Error::Unknown { description: err.to_string() })?;
+    match proxy.trash_file((&fd).into()) {
+        Ok(1) => Ok(()),
+        Ok(num) => Err(Error::Portal { status_code: Some(num), source: None }),
+        Err(err) => Err(Error::Portal { status_code: None, source: Some(err) }),
     }
 }
 
@@ -182,6 +182,18 @@ mod tests {
         for path in &paths {
             assert!(!path.exists(), "{path:?} should have been trashed");
         }
+    }
+
+    /// The portal does not say as what a file is in the trash: that must not look like an error.
+    #[test]
+    #[serial]
+    fn a_trashed_file_without_a_name_is_no_error() {
+        init_logging();
+        let place = Place::new();
+        let (path, missing) = (place.file(get_unique_name()), place.join("missing"));
+        let answers = crate::delete_all_with_info([&path, &missing]).unwrap();
+        assert!(matches!(answers[..], [Ok(None), Err(_)]), "{answers:?}");
+        assert!(!path.exists());
     }
 
     #[test]

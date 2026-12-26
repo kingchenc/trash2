@@ -1,11 +1,14 @@
-use crate::{Error, TrashContext, TrashItem, TrashItemMetadata, TrashItemSize};
+use crate::{Error, TrashContext, TrashItem, TrashItemMetadata, TrashItemSize, Trashed};
 use std::{
     borrow::Borrow,
     cell::OnceCell,
     ffi::{c_void, OsStr, OsString},
     os::windows::{ffi::OsStrExt, prelude::*},
     path::{Component, Path, PathBuf, Prefix},
+    time::SystemTime,
 };
+
+use log::warn;
 
 use windows::Win32::{
     Foundation::*, Storage::EnhancedStorage::*, System::Com::*, System::SystemServices::*, UI::Shell::*,
@@ -98,7 +101,7 @@ fn to_wide_path(path: impl AsRef<OsStr>) -> Vec<u16> {
 /// Converts an absolute filesystem path to the ordinary form the Shell accepts.
 /// The parent was canonicalized, so it usually has a `\\?\` or `\\?\UNC\` prefix.
 /// Do not strip that prefix if the ordinary name could refer to a different item.
-fn to_shell_parsing_name(path: &Path) -> Result<Vec<u16>, Error> {
+fn to_shell_parsing_name(path: &Path) -> Result<OsString, Error> {
     let invalid_path = || Error::Os {
         code: HRESULT::from_win32(ERROR_INVALID_NAME.0).0,
         description: format!("windows error: cannot safely pass {path:?} to the Shell as an ordinary filesystem path"),
@@ -144,7 +147,7 @@ fn to_shell_parsing_name(path: &Path) -> Result<Vec<u16>, Error> {
             _ => return Err(invalid_path()),
         }
     }
-    Ok(to_wide_path(out))
+    Ok(out)
 }
 
 fn is_ordinary_path_component(name: &OsStr) -> bool {
@@ -185,16 +188,12 @@ impl TrashContext {
     /// says why.
     pub(crate) fn delete_specified_canonicalized(&self, full_paths: Vec<PathBuf>) -> Result<(), Error> {
         ensure_com_initialized()?;
-        let recycle_bin: IShellItem =
-            unsafe { SHGetKnownFolderItem(&FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, None) }?;
+        let recycle_bin = recycle_bin()?;
         // Every path is checked and looked up before anything is recycled, so an ambiguous
         // path or one the Shell cannot parse fails the call with nothing recycled.
-        let items = full_paths
+        let items = parsing_names(&full_paths)?
             .iter()
-            .map(|full_path| {
-                let parsing_name = to_shell_parsing_name(full_path)?;
-                unsafe { SHCreateItemFromParsingName(PCWSTR(parsing_name.as_ptr()), None) }.map_err(Error::from)
-            })
+            .map(|parsing_name| shell_item(parsing_name).map_err(Error::from))
             .collect::<Result<Vec<IShellItem>, Error>>()?;
         // An item that cannot be recycled does not keep the others from being recycled.
         let failures: Vec<_> =
@@ -216,13 +215,57 @@ impl TrashContext {
         self.delete_specified_canonicalized(full_paths)?;
         Ok(())
     }
+
+    pub(crate) fn delete_all_canonicalized_with_info(&self, full_paths: Vec<PathBuf>) -> Result<Vec<Trashed>, Error> {
+        ensure_com_initialized()?;
+        let recycle_bin = recycle_bin()?;
+        let trash = |path: &OsString| {
+            let recycled = shell_item(path).and_then(|item| recycle(&item, &recycle_bin));
+            let path = Path::new(path);
+            match recycled {
+                Ok(recycled) => Ok(recycled.and_then(|recycled| recycled_item(&recycled, path))),
+                Err(err) => Err(Error::Os { code: err.code().0, description: describe_item_failure(path, err.code()) }),
+            }
+        };
+        Ok(parsing_names(&full_paths)?.iter().map(trash).collect())
+    }
+}
+
+fn recycle_bin() -> windows::core::Result<IShellItem> {
+    unsafe { SHGetKnownFolderItem(&FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, None) }
+}
+
+/// The paths as the Shell takes them, or an error if one of them could name another item to it.
+fn parsing_names(full_paths: &[PathBuf]) -> Result<Vec<OsString>, Error> {
+    full_paths.iter().map(|full_path| to_shell_parsing_name(full_path)).collect()
 }
 
 /// Moves `item` into `recycle_bin` through the transfer source of the folder that holds it.
-fn recycle(item: &IShellItem, recycle_bin: &IShellItem) -> windows::core::Result<()> {
+/// Answers the new item there, if the Shell names it.
+fn recycle(item: &IShellItem, recycle_bin: &IShellItem) -> windows::core::Result<Option<IShellItem>> {
     let folder = unsafe { item.GetParent() }?;
     let source: ITransferSource = unsafe { folder.BindToHandler(None, &BHID_Transfer) }?;
-    unsafe { source.RecycleItem(item, recycle_bin, TSF_NORMAL.0 as u32) }.map(|_recycled| ())
+    match unsafe { source.RecycleItem(item, recycle_bin, TSF_NORMAL.0 as u32) } {
+        Ok(recycled) => Ok(Some(recycled)),
+        // The call went well and gave no item back, which the binding takes for an error.
+        Err(err) if err.code().is_ok() => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+/// The item as `list` gives it, from what the Shell itself made of `path`. Where it does not tell
+/// a property, what is known of the path stands in; without an id there is no item.
+fn recycled_item(recycled: &IShellItem, path: &Path) -> Option<TrashItem> {
+    let id = unsafe { get_display_name(recycled, SIGDN_DESKTOPABSOLUTEPARSING) };
+    let id = id.inspect_err(|err| warn!("The Shell does not name what it made of {path:?}: {err}")).ok()?;
+    let time_deleted = recycled.cast().map_err(Error::from).and_then(|item| unsafe { get_date_deleted_unix(&item) });
+    let now = || SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(-1, |since| since.as_secs() as i64);
+    Some(TrashItem {
+        id,
+        name: path.file_name().unwrap_or_default().to_owned(),
+        original_parent: path.parent().unwrap_or(Path::new("")).to_owned(),
+        time_deleted: time_deleted.unwrap_or_else(|_| now()),
+    })
 }
 
 pub fn list() -> Result<Vec<TrashItem>, Error> {
@@ -230,7 +273,7 @@ pub fn list() -> Result<Vec<TrashItem>, Error> {
     unsafe {
         let mut item_vec = Vec::new();
 
-        let recycle_bin: IShellItem = SHGetKnownFolderItem(&FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, None)?;
+        let recycle_bin = recycle_bin()?;
 
         let pesi: IEnumShellItems = recycle_bin.BindToHandler(None, &BHID_EnumItems)?;
 
@@ -276,7 +319,7 @@ pub fn list() -> Result<Vec<TrashItem>, Error> {
 pub fn is_empty() -> Result<bool, Error> {
     ensure_com_initialized()?;
     unsafe {
-        let recycle_bin: IShellItem = SHGetKnownFolderItem(&FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, None)?;
+        let recycle_bin = recycle_bin()?;
         let pesi: IEnumShellItems = recycle_bin.BindToHandler(None, &BHID_EnumItems)?;
 
         let mut count = 0u32;
@@ -580,9 +623,7 @@ mod tests {
     }
 
     fn convert(path: &str) -> String {
-        let wide = to_shell_parsing_name(Path::new(path)).unwrap();
-        assert_eq!(wide.last(), Some(&0));
-        String::from_utf16(&wide[..wide.len() - 1]).unwrap()
+        to_shell_parsing_name(Path::new(path)).unwrap().into_string().unwrap()
     }
 
     fn assert_rejected(path: &str) {

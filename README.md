@@ -35,22 +35,22 @@ fn main() -> Result<(), trash2::Error> {
 And back again, on Windows and Linux:
 
 ```rust,no_run
-use trash2::os_limited::{list, restore_all};
+use trash2::os_limited::restore_all;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let file = std::env::current_dir()?.join("still-needed.txt");
     std::fs::write(&file, "important")?;
-    trash2::delete(&file)?;
 
-    // Of all that was deleted from this place, the last.
-    let from_here = list()?.into_iter().filter(|item| item.original_path() == file);
-    restore_all(from_here.max_by_key(|item| item.time_deleted))?;
+    let item = trash2::delete_with_info(&file)?;
+    restore_all(item)?;
 
     assert_eq!(std::fs::read_to_string(&file)?, "important");
     std::fs::remove_file(&file)?;
     Ok(())
 }
 ```
+
+`delete_with_info` answers the very item that the system made of the file. `os_limited::list` gives all that lie in the trash.
 
 ## Changing over from `trash`
 
@@ -95,6 +95,9 @@ Features of `trash` that you have switched on or off stay as they are.
 
 - Linux: files in bind-mounted folders go into the home trash when that is on the same filesystem, and come back from there. Before, each such folder got a `.Trash-1000` of its own.
 - Linux: a restore that fails leaves no empty file where the real one should be.
+- `delete_with_info` says as what a file lies in the trash, on macOS too.
+- Windows: a restore never replaces a file.
+- Linux: what came into the trash from another filesystem can be restored.
 
 Everything else is in the [changelog](https://github.com/kingchenc/trash2/blob/main/CHANGELOG.md).
 

@@ -21,7 +21,7 @@ use std::{
 
 use log::{debug, warn};
 
-use crate::{Error, TrashContext, TrashItem, TrashItemMetadata, TrashItemSize};
+use crate::{Error, TrashContext, TrashItem, TrashItemMetadata, TrashItemSize, Trashed};
 
 #[cfg(target_os = "linux")]
 #[path = "common_mount.rs"]
@@ -42,53 +42,100 @@ impl PlatformTrashContext {
 }
 impl TrashContext {
     pub(crate) fn delete_all_canonicalized(&self, full_paths: Vec<PathBuf>) -> Result<(), Error> {
-        let home_trash = canonicalize_path_or_parents(home_trash()?.as_path())?;
-        let sorted_mount_points = get_sorted_mount_points()?;
-        let home_trash_topdir = get_first_topdir_containing_path(&home_trash, &sorted_mount_points);
+        let mut trasher = Trasher::new()?;
+        full_paths.into_iter().try_for_each(|path| trasher.trash(&path).map(|_item| ()))
+    }
+
+    pub(crate) fn delete_all_canonicalized_with_info(&self, full_paths: Vec<PathBuf>) -> Result<Vec<Trashed>, Error> {
+        let mut trasher = Trasher::new()?;
+        Ok(full_paths.into_iter().map(|path| trasher.trash(&path).map(Some)).collect())
+    }
+}
+
+/// Finds the right trash for each file.
+struct Trasher {
+    home_trash: PathBuf,
+    /// The same as `list` calls it, which can lead over a link.
+    home_trash_as_listed: PathBuf,
+    sorted_mount_points: Vec<PathBuf>,
+    #[cfg(target_os = "linux")]
+    mounts: Option<common_mount::Mounts>,
+}
+
+impl Trasher {
+    fn new() -> Result<Self, Error> {
+        let home_trash_as_listed = home_trash()?;
+        Ok(Self {
+            home_trash: canonicalize_path_or_parents(&home_trash_as_listed)?,
+            home_trash_as_listed,
+            sorted_mount_points: get_sorted_mount_points()?,
+            #[cfg(target_os = "linux")]
+            mounts: None,
+        })
+    }
+
+    fn trash(&mut self, path: &Path) -> Result<TrashItem, Error> {
+        let item = |trash: &Path, receipt: Receipt| TrashItem {
+            id: trash.join("info").join(receipt.file_name).into(),
+            name: path.file_name().unwrap_or_default().to_owned(),
+            original_parent: path.parent().unwrap_or(Path::new("/")).to_owned(),
+            time_deleted: receipt.time_deleted,
+        };
+        let to_home_trash = || {
+            let receipt = move_to_trash(path, &self.home_trash, None).map_err(|(p, e)| fs_error(p, e))?;
+            Ok(item(&self.home_trash_as_listed, receipt))
+        };
+
+        debug!("Deleting {:?}", path);
+        let home_trash_topdir = get_first_topdir_containing_path(&self.home_trash, &self.sorted_mount_points);
         debug!("The 'home trash' topdir is {:?}", home_trash_topdir);
-        let uid = unsafe { libc::getuid() };
+        let topdir = get_first_topdir_containing_path(path, &self.sorted_mount_points);
+        debug!("The topdir of this file is {:?}", topdir);
+        if topdir == home_trash_topdir {
+            debug!("The topdir was identical to the 'home trash' topdir, so moving to the home trash.");
+            // Note that the following function creates the trash folder
+            // and its required subfolders in case they don't exist.
+            return to_home_trash();
+        }
+        // A bind mount shows a filesystem that may be that of the home trash as well. The
+        // file then belongs there, and gets there if a rename can bring it there.
         #[cfg(target_os = "linux")]
-        let mut mounts = None;
-        for path in full_paths {
-            debug!("Deleting {:?}", path);
-            let topdir = get_first_topdir_containing_path(&path, &sorted_mount_points);
-            debug!("The topdir of this file is {:?}", topdir);
-            if topdir == home_trash_topdir {
-                debug!("The topdir was identical to the 'home trash' topdir, so moving to the home trash.");
-                // Note that the following function creates the trash folder
-                // and its required subfolders in case they don't exist.
-                move_to_trash(path, &home_trash, None).map_err(|(p, e)| fs_error(p, e))?;
-            } else {
-                // A bind mount shows a filesystem that may be that of the home trash as well. The
-                // file then belongs there, and gets there if a rename can bring it there.
-                #[cfg(target_os = "linux")]
-                if move_to_home_trash_of_same_filesystem(
-                    &path,
-                    &home_trash,
-                    mounts.get_or_insert_with(common_mount::Mounts::read),
-                ) {
-                    continue;
-                }
-                // Try the per-volume trash first ($topdir/.Trash/$uid or
-                // $topdir/.Trash-$uid).  When that fails because the
-                // mount-point root is not writable, fall back to the home
-                // trash - the spec says an implementation "MUST either
-                // trash the file into the user's home trash or refuse to
-                // trash it" when per-volume trash is unavailable.
-                match execute_on_mounted_trash_folders(uid, topdir, true, true, |trash_path| {
-                    move_to_trash(&path, trash_path, Some(topdir))
-                }) {
-                    Ok(()) => {}
-                    Err((_, ref e)) if e.kind() == ErrorKind::PermissionDenied => {
-                        debug!("Per-volume trash on {:?} failed ({}), falling back to home trash.", topdir, e);
-                        move_to_trash(path, &home_trash, None).map_err(|(p, e)| fs_error(p, e))?;
-                    }
-                    Err((p, e)) => return Err(fs_error(p, e)),
-                }
+        {
+            let mounts = self.mounts.get_or_insert_with(common_mount::Mounts::read);
+            if let Some(receipt) = move_to_home_trash_of_same_filesystem(path, &self.home_trash, mounts) {
+                return Ok(item(&self.home_trash_as_listed, receipt));
             }
         }
-        Ok(())
+        // Try the per-volume trash first ($topdir/.Trash/$uid or
+        // $topdir/.Trash-$uid).  When that fails because the
+        // mount-point root is not writable, fall back to the home
+        // trash - the spec says an implementation "MUST either
+        // trash the file into the user's home trash or refuse to
+        // trash it" when per-volume trash is unavailable.
+        let uid = unsafe { libc::getuid() };
+        let mut trashed = None;
+        let result = execute_on_mounted_trash_folders(uid, topdir, true, true, |trash_path| {
+            let receipt = move_to_trash(path, &trash_path, Some(topdir))?;
+            trashed = Some(item(&trash_path, receipt));
+            Ok(())
+        });
+        match (result, trashed) {
+            (_, Some(item)) => Ok(item),
+            (Err((_, e)), None) if e.kind() == ErrorKind::PermissionDenied => {
+                debug!("Per-volume trash on {:?} failed ({}), falling back to home trash.", topdir, e);
+                to_home_trash()
+            }
+            (Err((p, e)), None) => Err(fs_error(p, e)),
+            (Ok(()), None) => Err(Error::Unknown { description: format!("No trash was found for {path:?}") }),
+        }
     }
+}
+
+/// What was written down for an item in the `info` folder of its trash.
+struct Receipt {
+    file_name: OsString,
+    /// As `list` reads it from there.
+    time_deleted: i64,
 }
 
 pub fn list() -> Result<Vec<TrashItem>, Error> {
@@ -491,20 +538,22 @@ fn remove_placeholder(path: &Path) {
 
 /// Moves `src`, which lies on another mount than the home trash, into the home trash if both are
 /// on the same filesystem and a rename can do it. Otherwise nothing is moved and the answer is
-/// `false`: the trash of the mount is the right one then.
+/// `None`: the trash of the mount is the right one then.
 #[cfg(target_os = "linux")]
-fn move_to_home_trash_of_same_filesystem(src: &Path, home_trash: &Path, mounts: &common_mount::Mounts) -> bool {
+fn move_to_home_trash_of_same_filesystem(
+    src: &Path,
+    home_trash: &Path,
+    mounts: &common_mount::Mounts,
+) -> Option<Receipt> {
     // Something mounted at the source would stay there, and something mounted below it would be
     // carried out of reach.
     if mounts.any_within(src) {
-        return false;
+        return None;
     }
-    let Some(src_folder) = src.parent() else { return false };
+    let src_folder = src.parent()?;
     // The trash may not exist yet, and is not to be made for a file that does not go there.
-    let Some(existing) = home_trash.ancestors().find(|path| path.is_dir()) else { return false };
-    if mounts.open_through_one(src_folder, existing).is_none() {
-        return false;
-    }
+    let existing = home_trash.ancestors().find(|path| path.is_dir())?;
+    mounts.open_through_one(src_folder, existing)?;
     let files_folder = home_trash.join("files");
     let moved = std::fs::create_dir_all(&files_folder).map_err(|e| (files_folder.clone(), e)).and_then(|()| {
         let one_mount = mounts
@@ -522,10 +571,10 @@ fn move_to_home_trash_of_same_filesystem(src: &Path, home_trash: &Path, mounts: 
         })
     });
     match moved {
-        Ok(()) => true,
+        Ok(receipt) => Some(receipt),
         Err((path, error)) => {
             debug!("The home trash cannot take {:?}: {:?}: {}", src, path, error);
-            false
+            None
         }
     }
 }
@@ -585,8 +634,24 @@ fn move_to_trash(
     src: impl AsRef<Path>,
     trash_folder: impl AsRef<Path>,
     relative_to: Option<&Path>,
-) -> Result<(), FsError> {
+) -> Result<Receipt, FsError> {
     move_to_trash_by(src, trash_folder, relative_to, move_item_no_replace)
+}
+
+/// What an info file says of an item, and the time of deletion as `list` reads it from there.
+fn trash_info(original_path: &Path) -> (String, i64) {
+    let record = format!("[Trash Info]\nPath={}\n", encode_uri_path(original_path));
+    #[cfg(feature = "jiff")]
+    {
+        let timezone = local_timezone();
+        let now = jiff::Timestamp::now().to_zoned_datetime(timezone.clone());
+        let time_deleted = deletion_timestamp(now.datetime(), &timezone).unwrap_or(-1);
+        (format!("{record}DeletionDate={}\n", now.strftime("%Y-%m-%dT%H:%M:%S")), time_deleted)
+    }
+    #[cfg(not(feature = "jiff"))]
+    {
+        (record, -1)
+    }
 }
 
 enum MoveError {
@@ -604,7 +669,7 @@ fn move_to_trash_by(
     trash_folder: impl AsRef<Path>,
     relative_to: Option<&Path>,
     move_item: impl Fn(&Path, &Path) -> Result<(), MoveError>,
-) -> Result<(), FsError> {
+) -> Result<Receipt, FsError> {
     let src = src.as_ref();
     let original_path = match relative_to {
         Some(topdir) => src.strip_prefix(topdir).ok().filter(|path| !path.as_os_str().is_empty()).ok_or_else(|| {
@@ -612,7 +677,7 @@ fn move_to_trash_by(
         })?,
         None => src,
     };
-    let encoded_path = encode_uri_path(original_path);
+    let (record, time_deleted) = trash_info(original_path);
     let trash_folder = trash_folder.as_ref();
     let files_folder = trash_folder.join("files");
     let info_folder = trash_folder.join("info");
@@ -664,20 +729,10 @@ fn move_to_trash_by(
             Ok(mut file) => {
                 debug!("Successfully created {:?}", info_file_path);
                 // Write the info file before actually moving anything
-                writeln!(file, "[Trash Info]")
-                    .and_then(|_| {
-                        writeln!(file, "Path={encoded_path}")?;
-                        #[cfg(feature = "jiff")]
-                        {
-                            let now = jiff::Timestamp::now().to_zoned_datetime(local_timezone());
-                            writeln!(file, "DeletionDate={}", now.strftime("%Y-%m-%dT%H:%M:%S"))
-                        }
-                        #[cfg(not(feature = "jiff"))]
-                        {
-                            Ok(())
-                        }
-                    })
-                    .map_err(|e| (info_file_path.to_owned(), e))?;
+                if let Err(error) = file.write_all(record.as_bytes()) {
+                    let _ = std::fs::remove_file(&info_file_path);
+                    return Err((info_file_path, error));
+                }
             }
         }
         let path = files_folder.join(&in_trash_name);
@@ -699,12 +754,10 @@ fn move_to_trash_by(
             }
             Ok(_) => {
                 // We did it!
-                break;
+                return Ok(Receipt { file_name: info_name, time_deleted });
             }
         }
     }
-
-    Ok(())
 }
 
 fn move_item_no_replace(src: &Path, dst: &Path) -> Result<(), MoveError> {
@@ -1360,7 +1413,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn trash_in_time(source: &Path, trash: &Path) -> Result<(), super::FsError> {
         let (source, trash) = (source.to_owned(), trash.to_owned());
-        in_time(move || super::move_to_trash(source, trash, None))
+        in_time(move || super::move_to_trash(source, trash, None).map(|_receipt| ()))
     }
 
     /// An item in a trash, as another program could have put it there, and where it came from.

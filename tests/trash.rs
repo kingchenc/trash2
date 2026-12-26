@@ -128,6 +128,95 @@ fn create_remove_single_file() {
     assert!(File::open(path).is_err());
 }
 
+/// The answer of `delete_with_info` is the item itself: told apart from another of the same path,
+/// equal to the one `list` gives, and good for a restore.
+#[cfg(any(
+    windows,
+    all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android"), feature = "freedesktop")
+))]
+mod with_info {
+    use super::{get_unique_name, init_logging, Place};
+    use serial_test::serial;
+    use std::fs;
+    use trash2::{
+        delete_all_with_info, delete_with_info,
+        os_limited::{metadata, purge_all, restore_all},
+        TrashItemSize,
+    };
+
+    #[test]
+    #[serial]
+    fn the_item_is_the_one_of_the_list_and_can_be_restored() {
+        init_logging();
+        let place = Place::new();
+        let (file, folder) = (place.join("a file.txt"), place.folder("folder"));
+        fs::write(&file, "content").unwrap();
+        fs::write(folder.join("inside"), "in the folder").unwrap();
+
+        for path in [&file, &folder] {
+            let item = delete_with_info(path).unwrap().expect("the system names it");
+            assert!(!path.exists());
+            let listed = place.trashed();
+            assert_eq!(listed.len(), 1);
+            assert_eq!(item, listed[0], "they are the same by their id");
+            assert_eq!((&item.name, &item.original_parent), (&listed[0].name, &listed[0].original_parent));
+            assert_eq!(item.time_deleted, listed[0].time_deleted);
+            assert_eq!(item.original_path(), *path);
+            let size = if path == &file { TrashItemSize::Bytes(7) } else { TrashItemSize::Entries(1) };
+            assert_eq!(metadata(&item).unwrap().size, size);
+
+            restore_all([item]).unwrap();
+            assert!(place.trashed().is_empty());
+        }
+        assert_eq!(fs::read_to_string(&file).unwrap(), "content");
+        assert_eq!(fs::read_to_string(folder.join("inside")).unwrap(), "in the folder");
+    }
+
+    #[test]
+    #[serial]
+    fn two_from_one_place_are_told_apart() {
+        init_logging();
+        let place = Place::new();
+        let path = place.join(get_unique_name());
+        let [first, second, third] = ["first", "second", "third"].map(|content| {
+            fs::write(&path, content).unwrap();
+            delete_with_info(&path).unwrap().expect("the system names it")
+        });
+        assert!(first != second && second != third);
+        assert_eq!(place.trashed().len(), 3);
+
+        restore_all([first]).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "first");
+        fs::remove_file(&path).unwrap();
+        purge_all([third]).unwrap();
+        restore_all([second]).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "second");
+        assert!(place.trashed().is_empty());
+    }
+
+    #[test]
+    #[serial]
+    fn each_path_has_its_own_answer() {
+        init_logging();
+        let place = Place::new();
+        let (first, missing, last) = (place.file("first"), place.join("missing"), place.file("last"));
+
+        let answers = delete_all_with_info([&first, &missing, &last]).unwrap();
+        assert_eq!(answers.len(), 3);
+        assert_eq!(answers[0].as_ref().unwrap().as_ref().unwrap().original_path(), first);
+        answers[1].as_ref().unwrap_err();
+        assert_eq!(answers[2].as_ref().unwrap().as_ref().unwrap().original_path(), last);
+        assert!(!first.exists() && !last.exists());
+
+        // A path that could mean another file keeps all of them where they are.
+        let (file, folder) = (place.file("file"), place.folder("folder"));
+        delete_all_with_info([file.clone(), folder.join("..")]).unwrap_err();
+        assert!(file.exists() && folder.exists());
+
+        assert!(delete_all_with_info::<_, &str>([]).unwrap().is_empty());
+    }
+}
+
 #[cfg(all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android")))]
 #[test]
 #[serial]

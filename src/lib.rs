@@ -176,6 +176,61 @@ impl TrashContext {
         trace!("Finished canonicalize_paths");
         self.delete_all_canonicalized(full_paths)
     }
+
+    /// Moves a file or directory to the trash like [`Self::delete`], and answers what it is there.
+    ///
+    /// The item is the one the system itself names for this very file. It is not looked for in the
+    /// trash, so it is the right one also when others were deleted from the same place. On Windows
+    /// and with the Freedesktop backend it can be given to `os_limited::restore_all` and
+    /// `os_limited::purge_all`. On macOS its `id` is the path the file has in the trash.
+    ///
+    /// `Ok(None)` means that the file is in the trash and the system does not say as what. The
+    /// Portal backend never does. An error means that the file was not moved, unless it says
+    /// otherwise.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use std::fs::File;
+    /// use trash2::TrashContext;
+    /// # #[allow(dead_code)] mod place { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/place/mod.rs")); }
+    /// # let place = place::Place::enter();
+    /// File::create_new("delete_me").unwrap();
+    /// # place.note("delete_me");
+    /// if let Some(item) = TrashContext::new().delete_with_info("delete_me").unwrap() {
+    ///     assert_eq!(item.name, "delete_me");
+    /// }
+    /// ```
+    pub fn delete_with_info<T: AsRef<Path>>(&self, path: T) -> Result<Option<TrashItem>, Error> {
+        self.delete_all_with_info(&[path])?.pop().expect("there is an answer for each path")
+    }
+
+    /// Moves files and directories to the trash like [`Self::delete_all`], and answers for each of
+    /// them, in their order, what became of it: see [`Self::delete_with_info`].
+    ///
+    /// One that cannot be moved does not keep the others where they are. The outer error means
+    /// that nothing was moved at all, because of a path that ends in `..` for one.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use std::fs::File;
+    /// use trash2::TrashContext;
+    /// # #[allow(dead_code)] mod place { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/place/mod.rs")); }
+    /// # let place = place::Place::enter();
+    /// File::create_new("delete_me").unwrap();
+    /// # place.note("delete_me");
+    /// let answers = TrashContext::new().delete_all_with_info(["delete_me", "not_there"]).unwrap();
+    /// assert!(answers[0].is_ok());
+    /// assert!(answers[1].is_err());
+    /// ```
+    pub fn delete_all_with_info<I, T>(&self, paths: I) -> Result<Vec<Result<Option<TrashItem>, Error>>, Error>
+    where
+        I: IntoIterator<Item = T>,
+        T: AsRef<Path>,
+    {
+        self.delete_all_canonicalized_with_info(canonicalize_paths(paths)?)
+    }
 }
 
 /// Convenience method for `DEFAULT_TRASH_CTX.delete()`.
@@ -197,6 +252,29 @@ where
     let context = DEFAULT_TRASH_CTX;
     context.delete_all(paths)
 }
+
+/// Convenience method for `DEFAULT_TRASH_CTX.delete_with_info()`.
+///
+/// See: [`TrashContext::delete_with_info`](TrashContext::delete_with_info)
+pub fn delete_with_info<T: AsRef<Path>>(path: T) -> Result<Option<TrashItem>, Error> {
+    let context = DEFAULT_TRASH_CTX;
+    context.delete_with_info(path)
+}
+
+/// Convenience method for `DEFAULT_TRASH_CTX.delete_all_with_info()`.
+///
+/// See: [`TrashContext::delete_all_with_info`](TrashContext::delete_all_with_info)
+pub fn delete_all_with_info<I, T>(paths: I) -> Result<Vec<Result<Option<TrashItem>, Error>>, Error>
+where
+    I: IntoIterator<Item = T>,
+    T: AsRef<Path>,
+{
+    let context = DEFAULT_TRASH_CTX;
+    context.delete_all_with_info(paths)
+}
+
+/// What became of one path: moved, and as what if the system says it, or not moved.
+type Trashed = Result<Option<TrashItem>, Error>;
 
 /// Provides information about an error.
 #[derive(Debug)]
@@ -374,6 +452,9 @@ pub struct TrashItem {
     ///
     /// On Linux it is an absolute path to the `.trashinfo` file associated with
     /// the item.
+    ///
+    /// On macOS, where only [`TrashContext::delete_with_info`] gives items, it is the path the
+    /// item has in the trash.
     pub id: OsString,
 
     /// The name of the item. For example if the folder '/home/user/New Folder'
