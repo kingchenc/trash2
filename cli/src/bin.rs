@@ -263,12 +263,18 @@ mod items {
     /// from there.
     pub(super) fn take_newest(items: &mut Vec<TrashItem>, path: &Path) -> Result<(TrashItem, usize), String> {
         let spellings = spellings(path);
-        let mut from_there: Vec<_> = (0..items.len())
-            .filter(|&index| {
-                let original = items[index].original_path();
-                spellings.iter().any(|spelling| is_same(spelling, &original))
-            })
-            .collect();
+        let find = |is_it: fn(&Path, &Path) -> bool| -> Vec<_> {
+            let is_from_there = |item: &TrashItem| {
+                let original = item.original_path();
+                spellings.iter().any(|spelling| is_it(spelling, &original))
+            };
+            (0..items.len()).filter(|&index| is_from_there(&items[index])).collect()
+        };
+        // Written just so it is meant, where a folder tells `A` and `a` apart too.
+        let mut from_there = find(|a, b| a == b);
+        if from_there.is_empty() {
+            from_there = find(is_one_name);
+        }
         from_there.sort_by_key(|&index| order(&items[index]));
         let newest = from_there.pop().ok_or("nothing from there is in the bin")?;
         if from_there.last().is_some_and(|&other| order(&items[other]) == order(&items[newest])) {
@@ -328,9 +334,35 @@ mod items {
         path
     }
 
-    fn is_same(a: &Path, b: &Path) -> bool {
-        // Nearly every folder of Windows takes `A` and `a` for one name.
-        a == b || cfg!(windows) && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+    /// Whether Windows takes two paths for one, as it does with `A` and `a`. It has a table of its own
+    /// for that, by which other letters are not one that are for people: the sign for Kelvin and `k`.
+    #[cfg(windows)]
+    fn is_one_name(a: &Path, b: &Path) -> bool {
+        use std::os::windows::ffi::OsStrExt;
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn CompareStringOrdinal(
+                a: *const u16,
+                a_length: i32,
+                b: *const u16,
+                b_length: i32,
+                ignore_case: i32,
+            ) -> i32;
+        }
+        const EQUAL: i32 = 2;
+
+        // By its parts, so that it has the same separators and none at its end.
+        let units = |path: &Path| path.components().collect::<PathBuf>().as_os_str().encode_wide().collect::<Vec<_>>();
+        let (a, b) = (units(a), units(b));
+        let (Ok(a_length), Ok(b_length)) = (a.len().try_into(), b.len().try_into()) else { return false };
+        // SAFETY: Both are as long as is said.
+        unsafe { CompareStringOrdinal(a.as_ptr(), a_length, b.as_ptr(), b_length, 1) == EQUAL }
+    }
+
+    #[cfg(not(windows))]
+    fn is_one_name(a: &Path, b: &Path) -> bool {
+        a == b
     }
 
     #[cfg(test)]
@@ -368,8 +400,29 @@ mod items {
         fn paths_are_compared_as_windows_does() {
             assert_eq!(ordinary(r"\\?\C:\a\b".into()), Path::new(r"C:\a\b"));
             assert_eq!(ordinary(r"\\?\UNC\server\share\a".into()), Path::new(r"\\server\share\a"));
-            assert!(is_same(Path::new(r"C:\Ä\b"), Path::new(r"c:\ä\B")));
-            assert!(!is_same(Path::new(r"C:\a"), Path::new(r"C:\b")));
+            let is_one = |a: &str, b: &str| is_one_name(Path::new(a), Path::new(b));
+            assert!(is_one(r"C:\Ä\b", r"c:\ä\B"));
+            assert!(is_one(r"C:\a\b\", "c:/A/B"));
+            assert!(!is_one(r"C:\a", r"C:\b"));
+            assert!(!is_one(r"C:\a", r"C:\a\a"));
+            assert!(!is_one("C:\\k.txt", "C:\\\u{212a}.txt"));
+            assert!(!is_one("C:\\ß", "C:\\ss"));
+            // Halves of pairs, which are no text, are not one because they cannot be shown.
+            use std::os::windows::ffi::OsStringExt;
+            let half = |unit: u16| PathBuf::from(OsString::from_wide(&[0x43, 0x3a, 0x5c, unit]));
+            assert!(!is_one_name(&half(0xd800), &half(0xd801)));
+            assert!(is_one_name(&half(0xd800), &half(0xd800)));
+        }
+
+        #[cfg(windows)]
+        #[test]
+        fn a_name_written_just_so_goes_before_one_in_another_case() {
+            let dir = std::env::current_dir().unwrap();
+            let mut items = vec![item("1", &dir.join("a"), 5), item("2", &dir.join("A"), 9)];
+            let mut take =
+                |path: &str| take_newest(&mut items, Path::new(path)).map(|(item, others)| (item.id, others));
+            assert_eq!(take("a"), Ok(("1".into(), 0)));
+            assert_eq!(take("a"), Ok(("2".into(), 0)));
         }
     }
 }

@@ -449,6 +449,24 @@ fn a_restore_finds_the_place_in_every_spelling() {
     fs::remove_dir(link).unwrap();
 }
 
+/// Two files that lie side by side are two, however alike their names look.
+#[cfg(not(target_os = "macos"))]
+#[test]
+#[serial]
+fn a_name_that_only_looks_alike_is_another() {
+    let place = Place::new();
+    let (k, kelvin) = (place.name("k"), place.file("\u{212a}", "of Lord Kelvin"));
+    fs::write(place.root.join(&k), "k").unwrap();
+    assert_quiet(place.run(&[&kelvin]));
+    for arguments in [["--purge", "--yes", &k], ["--restore", "--json", &k]] {
+        let (code, _, _) = place.run(&arguments);
+        assert_eq!(code, 1, "{arguments:?}");
+    }
+    assert_eq!(place.in_the_bin(), std::slice::from_ref(&kelvin));
+    assert_eq!(place.run(&["--restore", &kelvin]).0, 0);
+    assert_eq!((place.read(&k), place.read(&kelvin)), ("k".to_owned(), "of Lord Kelvin".to_owned()));
+}
+
 #[cfg(not(target_os = "macos"))]
 #[test]
 #[serial]
