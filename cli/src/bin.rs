@@ -7,7 +7,7 @@ use std::{
     time::SystemTime,
 };
 
-use trash2::{Error, TrashContext};
+use trash2::{Error, TrashContext, TrashItem};
 
 use crate::{text, Outcome, Request};
 
@@ -53,10 +53,11 @@ pub use trash2::Elevation;
 #[cfg(not(windows))]
 pub type Elevation = ();
 
+/// `ask` says whether the user may be asked for administrator rights.
 #[cfg(windows)]
-fn context(request: &Request, elevation: Elevation) -> TrashContext {
+fn context(_request: &Request, ask: bool, elevation: Elevation) -> TrashContext {
     let context = TrashContext::new();
-    if request.elevate {
+    if ask {
         context.ask_for_elevation(elevation)
     } else {
         context
@@ -64,7 +65,7 @@ fn context(request: &Request, elevation: Elevation) -> TrashContext {
 }
 
 #[cfg(target_os = "macos")]
-fn context(_request: &Request, (): Elevation) -> TrashContext {
+fn context(_request: &Request, _ask: bool, (): Elevation) -> TrashContext {
     let mut context = TrashContext::new();
     // It needs no permission, and works where no Finder runs, over SSH for one.
     trash2::macos::TrashContextExtMacos::set_delete_method(&mut context, trash2::macos::DeleteMethod::NsFileManager);
@@ -72,7 +73,7 @@ fn context(_request: &Request, (): Elevation) -> TrashContext {
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn context(request: &Request, (): Elevation) -> TrashContext {
+fn context(request: &Request, _ask: bool, (): Elevation) -> TrashContext {
     TrashContext::new().home_trash_only(request.home_trash)
 }
 
@@ -83,9 +84,34 @@ fn needs_rights(error: &Error) -> bool {
         && matches!(error, Error::Os { code, .. } if [0x8027_0002, 0x8027_0021, 0x8007_0005].contains(&(*code as u32)))
 }
 
-pub fn trash(paths: Vec<PathBuf>, request: &Request, elevation: Elevation) -> Vec<Outcome> {
-    let context = context(request, elevation);
+type Answers = Vec<Result<Option<TrashItem>, Error>>;
 
+/// Has `call` trash all the paths, with one question for administrator rights at the most. `call`
+/// is told whether it may ask.
+fn with_one_question(
+    paths: &[&PathBuf],
+    ask: bool,
+    call: impl Fn(&[&PathBuf], bool) -> Result<Answers, Error>,
+) -> Answers {
+    if let Ok(answers) = call(paths, ask) {
+        return answers;
+    }
+    // One path that the library cannot take keeps all of a call where they are. So each goes for
+    // itself, and nobody is asked yet.
+    let alone = |path: &&PathBuf| call(&[path], false)?.pop().expect("there is an answer for each path");
+    let mut answers: Answers = paths.iter().map(alone).collect();
+    let refused: Vec<_> = (0..paths.len()).filter(|&index| answers[index].as_ref().is_err_and(needs_rights)).collect();
+    if ask && !refused.is_empty() {
+        // The library took each of them a moment ago, so it takes them together.
+        let again: Vec<_> = refused.iter().map(|&index| paths[index]).collect();
+        if let Ok(again) = call(&again, true) {
+            refused.into_iter().zip(again).for_each(|(index, answer)| answers[index] = answer);
+        }
+    }
+    answers
+}
+
+pub fn trash(paths: Vec<PathBuf>, request: &Request, elevation: Elevation) -> Vec<Outcome> {
     // Looked at before the first is moved, so that the order of the answers is that of the paths.
     let refusals: Vec<_> = paths
         .iter()
@@ -99,12 +125,8 @@ pub fn trash(paths: Vec<PathBuf>, request: &Request, elevation: Elevation) -> Ve
         .collect();
     let taken: Vec<_> =
         paths.iter().zip(&refusals).filter(|(_, refusal)| refusal.is_none()).map(|(path, _)| path).collect();
-    // One path that the library cannot take keeps all of a call where they are.
-    let mut answers = match context.delete_all_with_info(&taken) {
-        Ok(answers) => answers,
-        Err(_) => taken.iter().map(|path| context.delete_with_info(path)).collect(),
-    }
-    .into_iter();
+    let call = |paths: &[&PathBuf], ask: bool| context(request, ask, elevation).delete_all_with_info(paths);
+    let mut answers = with_one_question(&taken, request.elevate, call).into_iter();
 
     let mut outcomes = Vec::with_capacity(paths.len());
     for (path, refusal) in paths.into_iter().zip(refusals) {
@@ -172,10 +194,7 @@ mod items {
 mod items {
     use std::io::{self, Write};
 
-    use trash2::{
-        os_limited::{self, purge_all, restore_all},
-        TrashItem,
-    };
+    use trash2::os_limited::{self, purge_all, restore_all};
 
     use super::*;
 
@@ -360,6 +379,37 @@ pub use items::{list, purge, restore};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The library as it is here: a path that ends in a dot it cannot take, one with `admin` in it
+    /// needs the rights, and it notes for what it was called.
+    #[cfg(windows)]
+    #[test]
+    fn there_is_one_question_whatever_else_is_wrong() {
+        let run = |names: &[&str], ask: bool| {
+            let paths: Vec<_> = names.iter().map(PathBuf::from).collect();
+            let questions = std::cell::RefCell::new(Vec::new());
+            let call = |paths: &[&PathBuf], ask: bool| {
+                let names: Vec<_> = paths.iter().map(|path| path.to_str().unwrap().to_owned()).collect();
+                if names.iter().any(|name| name.ends_with('.')) {
+                    return Err(Error::Unknown { description: "cannot be taken".to_owned() });
+                }
+                let needs = |name: &String| name.contains("admin");
+                if ask && names.iter().any(needs) {
+                    questions.borrow_mut().push(names.iter().filter(|name| needs(name)).cloned().collect::<Vec<_>>());
+                }
+                let refused = || Error::Os { code: 0x8027_0021_u32 as i32, description: "refused".to_owned() };
+                Ok(names.iter().map(|name| if needs(name) && !ask { Err(refused()) } else { Ok(None) }).collect())
+            };
+            let answers = with_one_question(&paths.iter().collect::<Vec<_>>(), ask, call);
+            (answers.iter().map(Result::is_ok).collect::<Vec<_>>(), questions.into_inner())
+        };
+        let one = |names: &[&str]| vec![names.iter().map(|name| name.to_string()).collect::<Vec<_>>()];
+        assert_eq!(run(&["a", "admin1", "admin2"], true), (vec![true; 3], one(&["admin1", "admin2"])));
+        let mixed = ["admin1", "a", "bad.", "admin2", "admin3"];
+        assert_eq!(run(&mixed, true), (vec![true, true, false, true, true], one(&["admin1", "admin2", "admin3"])));
+        assert_eq!(run(&mixed, false), (vec![false, true, false, false, false], vec![]));
+        assert_eq!(run(&["a", "bad."], true), (vec![true, false], vec![]));
+    }
 
     /// Asked of the function alone: no test hands a drive to the program.
     #[test]

@@ -158,6 +158,21 @@ fn what_fails_is_named_and_the_rest_goes_on() {
     assert_eq!(place.in_the_bin(), [first, last]);
 }
 
+/// A path that the library cannot take keeps a whole call of it where it is, but not the others
+/// here.
+#[cfg(windows)]
+#[test]
+#[serial]
+fn a_name_that_windows_cannot_tell_does_not_keep_the_others() {
+    let place = Place::new();
+    let (first, file, last) = (place.file("first", ""), place.file("file", ""), place.file("last", ""));
+    let (code, _, complaint) = place.run(&[&first, &format!("{file}."), &last]);
+    assert_eq!(code, 1);
+    assert_eq!(complaint.lines().count(), 1, "{complaint}");
+    assert_eq!(place.in_the_bin(), [first, last]);
+    assert!(place.has(&file));
+}
+
 /// Deep enough that both are folders of this test, should they ever be taken.
 #[test]
 #[serial]
