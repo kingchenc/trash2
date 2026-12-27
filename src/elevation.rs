@@ -75,6 +75,8 @@ use crate::{Error, TrashContext, Trashed};
 /// and, if it is signed, who made it. It comes once for all files of a call, and only if one of
 /// them was refused without the rights. Somebody who runs the program as administrator already is
 /// never asked.
+// The example is about where in `main` it has to be.
+#[allow(clippy::needless_doctest_main)]
 #[derive(Clone, Copy, Debug)]
 pub struct Elevation {
     _by_at_start_alone: (),

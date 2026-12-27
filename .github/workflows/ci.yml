@@ -242,7 +242,7 @@ jobs:
           rustup toolchain install "$rust" --profile minimal
           cargo "+$rust" check
           cargo "+$rust" check --no-default-features --features coinit_apartmentthreaded,freedesktop
-          cargo "+$rust" check -p trash2-cli
+          cargo "+$rust" test -p trash2-cli
           case $RUNNER_OS in
             # What starts the containers of its tests asks for a newer Rust.
             Linux) cargo "+$rust" check --no-default-features --features portal ;;

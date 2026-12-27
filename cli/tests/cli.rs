@@ -148,7 +148,7 @@ fn what_fails_is_named_and_the_rest_goes_on() {
     let place = Place::new();
     let (first, missing, last) = (place.file("first", ""), place.name("missing"), place.file("last", ""));
 
-    let (code, answer, complaint) = place.run(&[&first, &missing, "", &last, &first]);
+    let (code, answer, complaint) = place.run(&[first.as_str(), &missing, "", &last, &first]);
     assert_eq!((code, answer.as_str()), (1, ""));
     let complaints: Vec<_> = complaint.lines().collect();
     assert_eq!(complaints.len(), 3, "{complaint}");
@@ -245,7 +245,7 @@ fn help_and_version() {
     let place = Place::new();
     let file = place.file("file", "");
     for flag in ["--help", "-h"] {
-        let (code, answer, complaint) = place.run(&[&file, flag]);
+        let (code, answer, complaint) = place.run(&[file.as_str(), flag]);
         assert_eq!((code, complaint.as_str()), (0, ""));
         for word in ["--list", "--restore", "--purge", "--yes", "--json", "-r", "-f", "--version", "macOS"] {
             assert!(answer.contains(word), "{word} is not in the help");
