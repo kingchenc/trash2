@@ -748,6 +748,7 @@ impl Way {
         let name = format!(".trash2-{}", random_name()?);
         let stay = File::options()
             .access_mode(GENERIC_WRITE.0 | DELETE.0)
+            .write(true)
             .create_new(true)
             .share_mode(0)
             .attributes(FILE_ATTRIBUTE_HIDDEN.0 | FILE_ATTRIBUTE_TEMPORARY.0)

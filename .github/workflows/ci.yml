@@ -214,7 +214,8 @@ jobs:
             done
           '
 
-  # The Rust the package says it needs (rust-version) is enough to build it.
+  # The Rust the package says it needs (rust-version) is enough to build it, and to work: the
+  # standard library of an older Rust can refuse what that of a newer one does.
   lowest:
     name: lowest Rust • ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -242,7 +243,12 @@ jobs:
           cargo "+$rust" check
           cargo "+$rust" check --no-default-features --features coinit_apartmentthreaded,freedesktop
           cargo "+$rust" check -p trash2-cli
-          if [ "$RUNNER_OS" = Linux ]; then cargo "+$rust" check --no-default-features --features portal; fi
+          case $RUNNER_OS in
+            # What starts the containers of its tests asks for a newer Rust.
+            Linux) cargo "+$rust" check --no-default-features --features portal ;;
+            Windows) cargo "+$rust" test --features elevation ;;
+            macOS) cargo "+$rust" test ;;
+          esac
 
   interface:
     name: interface of trash 5.4.2
