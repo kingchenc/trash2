@@ -40,7 +40,7 @@ Options:
 
 Everything but a path is an option, so `trash2 list` trashes a file called list.
 On macOS --list, --restore and --purge are not there: Apple has no function for
-them. Finder shows the bin and has Put Back.
+them. Finder shows the bin, and offers Put Back on some versions of macOS.
 
 The exit code is 0 if all went well, 1 if something did not, and 2 if the
 command was not understood. Then nothing was done.

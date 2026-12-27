@@ -39,7 +39,7 @@ trash2 draft.txt old-photos
 
 ## On macOS
 
-`--list`, `--restore` and `--purge` are not there: Apple has no function that tells a program what is in the bin. Finder shows it and has *Put Back*. Files go there without the help of Finder, so there is no question for a permission, and it works over SSH.
+`--list`, `--restore` and `--purge` are not there: Apple has no function that tells a program what is in the bin. Finder shows it, and you can drag things out of it there. Files go into the bin without the help of Finder, so there is no question for a permission, and it works over SSH. But on some versions of macOS *Put Back* is missing for them then.
 
 ## The library
 

@@ -182,7 +182,7 @@ mod items {
     }
 
     pub fn restore(paths: Vec<PathBuf>) -> Vec<Outcome> {
-        refuse(paths, &format!("--restore {WHY}: use Put Back in Finder"))
+        refuse(paths, &format!("--restore {WHY}: drag it out of the bin in Finder"))
     }
 
     pub fn purge(paths: Vec<PathBuf>, _yes: bool) -> Vec<Outcome> {
