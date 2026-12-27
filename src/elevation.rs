@@ -115,6 +115,9 @@ impl TrashContext {
     ///   keeps its own rights: to restore it, the program needs those of an administrator, and nobody
     ///   is asked for them there. To delete it for good it needs none, as the bin belongs to the
     ///   user; only a folder with something in it that needs them is refused.
+    /// - A program that an administrator starts from Git Bash has the rights to save and restore files
+    ///   switched on, and with them Windows lets it past every access list, here and in the ordinary
+    ///   way.
     /// - What is [protected](TrashContext::protect_paths) is looked at before the user is asked,
     ///   and not again after the answer.
     pub const fn ask_for_elevation(mut self, _elevation: Elevation) -> Self {
