@@ -148,7 +148,7 @@ fn main() -> ExitCode {
     let request = match parse(Parser::from_env()) {
         Ok(request) => request,
         Err(error) => {
-            eprintln!("trash2: {error}\nHow it is used: trash2 --help");
+            complain(&format!("trash2: {error}\nHow it is used: trash2 --help"));
             return ExitCode::from(2);
         }
     };
@@ -163,7 +163,7 @@ fn main() -> ExitCode {
         // Whoever reads it has seen enough, `head` for one.
         Err(error) if error.kind() == ErrorKind::BrokenPipe => {}
         Err(error) => {
-            eprintln!("trash2: the answer cannot be written: {error}");
+            complain(&format!("trash2: the answer cannot be written: {error}"));
             return ExitCode::from(1);
         }
     }
@@ -174,7 +174,7 @@ fn list(request: &Request) -> (String, bool) {
     let entries = match bin::list(&request.operands) {
         Ok(entries) => entries,
         Err(error) => {
-            eprintln!("trash2: {error}");
+            complain(&format!("trash2: {error}"));
             return (String::new(), false);
         }
     };
@@ -189,6 +189,12 @@ fn list(request: &Request) -> (String, bool) {
         entries.iter().map(line).collect()
     };
     (answer, true)
+}
+
+/// Writes a line for the person at the terminal. If nobody can read it, there is nobody to tell that
+/// either: the exit code says how it went.
+fn complain(line: &str) {
+    let _ = io::stderr().write_all(format!("{line}\n").as_bytes());
 }
 
 /// What became of one path.
@@ -219,7 +225,7 @@ fn change(request: &Request, elevation: bin::Elevation) -> (String, bool) {
     for outcome in &outcomes {
         let path = text::path(&outcome.path);
         match &outcome.error {
-            Some(error) => eprintln!("trash2: {path}: {error}"),
+            Some(error) => complain(&format!("trash2: {path}: {error}")),
             None if done.is_empty() => {}
             None => answer.push_str(&format!("{done}: {path}\n")),
         }

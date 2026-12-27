@@ -252,8 +252,12 @@ mod items {
             _ => format!(", {others} older from there will stay"),
         };
         let (path, age) = (text::path(&item.original_path()), text::age(time(item), now()));
-        eprint!("Delete for good: {path} (put into the bin {age}{older})? [y/N] ");
-        let _ = io::stderr().flush();
+        let question = format!("Delete for good: {path} (put into the bin {age}{older})? [y/N] ");
+        let mut terminal = io::stderr();
+        // A question that nobody can have read has no answer.
+        if terminal.write_all(question.as_bytes()).and_then(|()| terminal.flush()).is_err() {
+            return false;
+        }
         let mut answer = String::new();
         // No answer is a no.
         io::stdin().read_line(&mut answer).is_ok() && matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")

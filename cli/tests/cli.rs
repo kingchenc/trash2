@@ -506,10 +506,43 @@ fn purge_asks_and_takes_only_a_yes() {
 #[serial]
 fn a_reader_that_has_enough_is_no_error() {
     let place = Place::new();
-    let mut child = place.command(&["--list"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-    drop(child.stdout.take());
-    let (code, _, complaint) = said(child.wait_with_output().unwrap());
+    let (code, _, complaint) =
+        said(place.command(&["--list"]).stdout(nobody()).stderr(Stdio::piped()).output().unwrap());
     assert_eq!((code, complaint.as_str()), (0, ""));
+}
+
+/// The end of a pipe that nobody reads from any more.
+fn nobody() -> Stdio {
+    std::io::pipe().unwrap().1.into()
+}
+
+#[test]
+#[serial]
+fn the_exit_code_holds_where_nobody_hears_the_complaint() {
+    let place = Place::new();
+    let missing = place.name("missing");
+    let code = |arguments: &[&str]| place.command(arguments).stderr(nobody()).status().unwrap().code();
+    assert_eq!(code(&[&missing]), Some(1));
+    assert_eq!(code(&["--restore", &missing]), Some(1));
+    assert_eq!(code(&["--nonsense"]), Some(2));
+    let file = place.file("file", "");
+    assert_eq!(code(&[&missing, &file]), Some(1));
+    assert_eq!(place.in_the_bin(), [file]);
+}
+
+/// A yes to a question that could not be put is none.
+#[cfg(not(target_os = "macos"))]
+#[test]
+#[serial]
+fn purge_takes_no_answer_to_a_question_nobody_saw() {
+    let place = Place::new();
+    let file = place.file("file", "");
+    assert_quiet(place.run(&[&file]));
+    let (reader, mut writer) = std::io::pipe().unwrap();
+    std::io::Write::write_all(&mut writer, b"y\ny\n").unwrap();
+    let status = place.command(&["--purge", &file]).stdin(reader).stderr(nobody()).status().unwrap();
+    assert_eq!(status.code(), Some(1));
+    assert_eq!(place.in_the_bin(), [file]);
 }
 
 #[cfg(target_os = "macos")]
