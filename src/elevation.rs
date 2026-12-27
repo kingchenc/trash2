@@ -112,8 +112,9 @@ impl TrashContext {
     /// - Only files on drives of this computer: the second start does not see the network drives of
     ///   the first.
     /// - [`TrashContext::delete_with_info`] gives the item as ever, and it is listed. But the file
-    ///   keeps its own rights: to restore it or delete it for good, the program needs those of an
-    ///   administrator, and nobody is asked for them there.
+    ///   keeps its own rights: to restore it, the program needs those of an administrator, and nobody
+    ///   is asked for them there. To delete it for good it needs none, as the bin belongs to the
+    ///   user; only a folder with something in it that needs them is refused.
     /// - What is [protected](TrashContext::protect_paths) is looked at before the user is asked,
     ///   and not again after the answer.
     pub const fn ask_for_elevation(mut self, _elevation: Elevation) -> Self {
